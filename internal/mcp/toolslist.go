@@ -1217,6 +1217,22 @@ const toolsListJSON = `{
       }
     },
     {
+      "name": "pocket_aide_chat_diagnostics_get",
+      "description": "Read what PocketAide's chat screen (dlddu/pocket-aide) noticed about recent gestures on it, for the person who registered this server as a caller. This exists to chase one reported fault — a tap or a long press on a long AI answer does nothing, while the same gesture on a short one works — so the events say which layer of the screen saw the pointer, how far it travelled and whether a handler ran. Each event has at (unix milliseconds on the device), kind (pointer_down, pointer_up, pointer_cancel, selection_shown, selection_gone, link_handler, system_open, copy_handler), surface (list, bubble, text, link, chip) and, where they apply, bubble_height (le_1vp, 1_2vp, gt_2vp — the bubble against the list's viewport), travel (le_8dp, 8_24dp, gt_24dp), duration (le_200ms, 200_600ms, gt_600ms), reason (activity_not_found, security, other), streaming, scrolling, ok and target (a digest the phone computed, so the same address can be recognised across trials without the address being recorded). Read the chain: pointer_down on list and bubble but not text means the touch never reached the text; all three then pointer_cancel with gt_24dp means it reached it and was cancelled; link_handler with system_open ok=false means the link was pressed and the system would not open it. Also returns count and retention_seconds (PocketAide keeps these events for two hours and nothing longer). It carries no message text, no address, no clipboard and no credential — PocketAide refuses to store anything outside that vocabulary. Takes no arguments: the subject is fixed by the caller registration, no other person's or session's events can be asked for, and this is not a general log reader — it returns only that one buffer. This tool only reads — it creates no approval request, sends no notification and does not disturb the owner. Uses the same PocketAide address and service account token as the approval gate (APPROVAL_GATE_URL).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Get PocketAide Chat Diagnostics",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "drop_token_issue",
       "description": "Issue a short-lived API token for drop (dlddu/drop), the homelab file share that keeps files up to 30 days and hands them out by id + password. This tool ONLY issues the token: it never sends or receives file contents, and it has no file or content parameter. Do the actual upload and download yourself with curl in a shell, using the command templates returned in usage (export DROP_TOKEN once from usage.setup, then run the commands), and always save downloads to disk with -o — file bytes passing through tool arguments or results would be dumped into the conversation context and burn it, so they must move only through curl. Returns token, expires_at (call again once it passes), max_days (the longest retention a drop made with this token may ask for), base_url (where to send the curl requests), created_by and usage. Each call creates a new token on drop. Requires DROP_URL on the server.",
       "inputSchema": {

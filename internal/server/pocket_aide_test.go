@@ -27,11 +27,18 @@ type fakePocketAide struct {
 	ticket        *pocketaide.CommitStatusTicket
 	presence      *pocketaide.ChatPresence
 	presenceCalls int
+	diagnostics   *pocketaide.ChatDiagnostics
+	diagCalls     int
 }
 
 func (f *fakePocketAide) ChatPresence(context.Context) (*pocketaide.ChatPresence, error) {
 	f.presenceCalls++
 	return f.presence, f.err
+}
+
+func (f *fakePocketAide) ChatDiagnostics(context.Context) (*pocketaide.ChatDiagnostics, error) {
+	f.diagCalls++
+	return f.diagnostics, f.err
 }
 
 func (f *fakePocketAide) RequestCommitStatus(_ context.Context, in pocketaide.CommitStatusRequest) (*pocketaide.CommitStatusTicket, error) {

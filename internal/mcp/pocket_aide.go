@@ -72,3 +72,50 @@ func (h *Handler) pocketAideChatPresenceGet(ctx context.Context, raw json.RawMes
 	}
 	return successResult(out), nil
 }
+
+func (h *Handler) pocketAideChatDiagnosticsGet(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	if obj, ok := decodeObject(raw); !ok {
+		return nil, errf(-32602, "arguments must be an object")
+	} else if len(obj) > 0 {
+		// As with presence: the subject is PocketAide's caller registration.
+		// A caller naming a user, a session or a log is asking for something
+		// this tool cannot do, and ignoring the argument would read as if it
+		// had been honoured.
+		return nil, errf(-32602, "pocket_aide_chat_diagnostics_get takes no arguments")
+	}
+
+	res, err := h.pocketAide.ChatDiagnostics(ctx)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	events := make([]any, 0, len(res.Events))
+	for _, e := range res.Events {
+		event := map[string]any{"at": e.At, "kind": e.Kind, "surface": e.Surface}
+		for key, value := range map[string]string{
+			"bubble_height": e.BubbleHeight,
+			"travel":        e.Travel,
+			"duration":      e.Duration,
+			"reason":        e.Reason,
+			"target":        e.Target,
+		} {
+			if value != "" {
+				event[key] = value
+			}
+		}
+		for key, value := range map[string]*bool{
+			"streaming": e.Streaming,
+			"scrolling": e.Scrolling,
+			"ok":        e.Ok,
+		} {
+			if value != nil {
+				event[key] = *value
+			}
+		}
+		events = append(events, event)
+	}
+	return successResult(map[string]any{
+		"events":            events,
+		"count":             res.Count,
+		"retention_seconds": res.RetentionSeconds,
+	}), nil
+}
