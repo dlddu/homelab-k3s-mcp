@@ -896,21 +896,36 @@ func (h *Handler) sessionRead(ctx context.Context, raw json.RawMessage) (any, *r
 		offset = oi
 	}
 
+	read := sessionplatform.ReadRequest{Offset: offset}
+	if value, present := obj["ticket"]; present {
+		ticket, ok := value.(string)
+		if !ok || strings.TrimSpace(ticket) == "" {
+			return nil, errf(-32602, "ticket must be a non-empty string")
+		}
+		read.Ticket = ticket
+	}
 	if refusal := h.refuseSnapshot(ctx, *id, "read"); refusal != nil {
 		return refusal, nil
 	}
 
-	result, err := h.sessionPlatform.ReadSession(ctx, *id, offset)
+	result, err := h.sessionPlatform.ReadSession(ctx, *id, read)
 	if err != nil {
 		return toolError(ctx, err), nil
 	}
 
-	return successResult(map[string]any{
+	fields := map[string]any{
 		"payload":    result.Payload,
 		"nextOffset": result.NextOffset,
 		"path":       result.Path,
 		"session":    sessionFields(result.Session),
-	}), nil
+	}
+	if result.Turn != nil {
+		fields["turn"] = result.Turn
+	}
+	if result.Turns != nil {
+		fields["turns"] = result.Turns
+	}
+	return successResult(fields), nil
 }
 
 // Both arguments are validated here so that a malformed call is refused before
@@ -953,10 +968,14 @@ func (h *Handler) sessionWrite(ctx context.Context, raw json.RawMessage) (any, *
 		return toolError(ctx, err), nil
 	}
 
-	return successResult(map[string]any{
-		"path":    result.Path,
-		"session": sessionFields(result.Session),
-	}), nil
+	fields := map[string]any{"path": result.Path, "session": sessionFields(result.Session)}
+	if result.Ticket != "" {
+		fields["ticket"] = result.Ticket
+	}
+	if result.AcceptedSeq != nil {
+		fields["accepted_seq"] = *result.AcceptedSeq
+	}
+	return successResult(fields), nil
 }
 
 // refuseSnapshot keeps session_read and session_write from restoring a frozen
