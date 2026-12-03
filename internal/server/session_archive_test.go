@@ -203,3 +203,17 @@ func TestSessionArchiveUnavailableReturnsToolError(t *testing.T) {
 		t.Fatalf("ping did not survive the refusal: %v", survivor)
 	}
 }
+
+func TestReclaimWorkloadPodForwardsExactTarget(t *testing.T) {
+	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), &fakeSessionPlatform{})
+	args := map[string]any{"id": "s", "namespace": "sessions", "name": "sess-s", "uid": "old", "node": "worker"}
+	body := callTool(t, app, 310, "session_reclaim_workload_pod", args)
+	if at(t, body, "result", "structuredContent", "receipt", "target", "uid") != "old" {
+		t.Fatal(body)
+	}
+	delete(args, "uid")
+	body = callTool(t, app, 311, "session_reclaim_workload_pod", args)
+	if at(t, body, "error", "code") != float64(-32602) {
+		t.Fatal(body)
+	}
+}

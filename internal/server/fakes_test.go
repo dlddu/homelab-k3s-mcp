@@ -508,3 +508,7 @@ func unavailableOpenSearch() opensearch.Service { return opensearch.NewUnavailab
 func unavailableSessionPlatform() sessionplatform.Service { return sessionplatform.NewUnavailable("") }
 
 func int32Ptr(v int32) *int32 { return &v }
+
+func (f *fakeSessionPlatform) ReclaimWorkloadPod(_ context.Context, id string, target sessionplatform.WorkloadPodTarget) (*sessionplatform.WorkloadPodReceipt, error) {
+	return &sessionplatform.WorkloadPodReceipt{SessionID: id, Target: target, Outcome: "accepted"}, nil
+}

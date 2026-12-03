@@ -218,6 +218,7 @@ type CreateRequest struct {
 // control plane activates the target before serving either, which is why their
 // results carry the branch they took.
 type Service interface {
+	ReclaimWorkloadPod(context.Context, string, WorkloadPodTarget) (*WorkloadPodReceipt, error)
 	CreateSession(ctx context.Context, req CreateRequest) (*Session, error)
 	DeleteSession(ctx context.Context, id string) error
 	RecoverSession(ctx context.Context, id string, opts RestoreOptions) (*Session, error)
