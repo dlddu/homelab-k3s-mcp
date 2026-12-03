@@ -72,6 +72,7 @@ EXPECTED_TOOLS = {
     "session_tool_approval_decide",
     "pocket_aide_notification_send",
     "pocket_aide_chat_presence_get",
+    "pocket_aide_chat_diagnostics_get",
     "drop_token_issue",
 }
 

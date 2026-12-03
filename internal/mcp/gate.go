@@ -212,6 +212,13 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).pocketAideChatPresenceGet,
 	},
+	"pocket_aide_chat_diagnostics_get": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "reads the owner's recent PocketAide chat gesture events; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).pocketAideChatDiagnosticsGet,
+	},
 	"drop_token_issue": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
