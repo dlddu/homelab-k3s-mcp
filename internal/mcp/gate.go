@@ -268,6 +268,12 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).sessionRecover,
 	},
+	"session_reclaim_workload_pod": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind: touchesNothing, reason: "invokes the tenant-scoped session lifecycle API; no direct Kubernetes access",
+		}},
+		handle: (*Handler).sessionReclaimWorkloadPod,
+	},
 	"session_archive": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,

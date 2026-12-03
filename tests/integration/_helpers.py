@@ -67,6 +67,7 @@ EXPECTED_TOOLS = {
     "session_delete",
     "session_recover",
     "session_archive",
+    "session_reclaim_workload_pod",
     "session_restore",
     "session_tool_approvals",
     "session_tool_approval_decide",

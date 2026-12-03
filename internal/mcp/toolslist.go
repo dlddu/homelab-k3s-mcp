@@ -1127,6 +1127,50 @@ const toolsListJSON = `{
       }
     },
     {
+      "name": "session_reclaim_workload_pod",
+      "description": "Request reclamation of exactly one identified leftover workload pod of a committed codex-task snapshot. Obtain fresh task and turn preservation evidence first. The platform fences restore, ownership, node and Kubernetes UID. An accepted response requires a separate observation of absence. On lost responses reconcile the existing intent before any retry.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "namespace": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uid": {
+            "type": "string",
+            "minLength": 1
+          },
+          "node": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "namespace",
+          "name",
+          "uid",
+          "node"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Reclaim Snapshot Workload Pod",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "session_archive",
       "description": "Archive a session-platform session now instead of waiting for the 60-minute idle freeze. The control plane writes the session's archive (files, conversation history and accumulated output, by workload type) and reclaims its pods, leaving the session 'snapshot': it keeps its id and its output, costs no pod, and comes back with session_restore. Processes running inside a shell session do not survive the freeze; its files and output do. A claude-code session first lets its running turn finish (up to about 5 minutes). Archiving an already-archived session returns it unchanged. The archive is also what session_recover restores from, so archiving before session_delete keeps the session recoverable up to this point. This call waits at most about 20 seconds: when the archive is committed by then it returns the session 'snapshot'; when it is not, it returns isError=false with 'pending': true and a 'message', and the control plane keeps archiving — poll session_list until the session's state turns 'snapshot' rather than calling session_archive again, and do not call session_restore on it meanwhile, since that would bring it back. Refusals arrive distinguished: an unknown id is a not-found error (nothing to retry); a conflict means another lifecycle operation holds the session and is worth retrying once it finishes; unavailable means this workload type cannot be archived right now. When this server calls as a tenant, only that tenant's sessions can be archived. Requires SESSION_PLATFORM_ENDPOINT on the server.",
       "inputSchema": {

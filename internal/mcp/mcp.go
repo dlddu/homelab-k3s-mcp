@@ -1534,3 +1534,24 @@ func writeResponse(w http.ResponseWriter, resp rpcResponse) {
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(resp)
 }
+
+func (h *Handler) sessionReclaimWorkloadPod(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	obj, ok := decodeObject(raw)
+	if !ok {
+		return nil, errf(-32602, "arguments must be an object")
+	}
+	var id string
+	var target sessionplatform.WorkloadPodTarget
+	for key, dest := range map[string]*string{"id": &id, "namespace": &target.Namespace, "name": &target.Name, "uid": &target.UID, "node": &target.Node} {
+		value := optionalString(obj, key)
+		if value == nil || *value == "" {
+			return nil, errf(-32602, "%s is required", key)
+		}
+		*dest = *value
+	}
+	receipt, err := h.sessionPlatform.ReclaimWorkloadPod(ctx, id, target)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	return successResult(map[string]any{"receipt": receipt}), nil
+}

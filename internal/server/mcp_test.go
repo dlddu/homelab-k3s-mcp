@@ -113,7 +113,7 @@ func TestToolsListIncludesAllTools(t *testing.T) {
 		"opensearch_search", "opensearch_document_put", "opensearch_document_delete",
 		"session_create", "session_list", "session_read", "session_write",
 		"session_tool_approvals", "session_tool_approval_decide", "session_delete",
-		"session_recover", "session_archive", "session_restore",
+		"session_recover", "session_reclaim_workload_pod", "session_archive", "session_restore",
 		"pocket_aide_notification_send", "pocket_aide_chat_presence_get",
 		"pocket_aide_chat_diagnostics_get", "drop_token_issue",
 	}

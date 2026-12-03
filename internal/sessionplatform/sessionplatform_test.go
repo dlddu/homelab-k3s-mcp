@@ -1339,3 +1339,43 @@ func TestRestoreAndRecoverSendMemoryMultiplier(t *testing.T) {
 		}
 	}
 }
+
+func TestReclaimWorkloadPodRequiresAnExactReceipt(t *testing.T) {
+	target := WorkloadPodTarget{Namespace: "sessions", Name: "sess-s", UID: "old", Node: "worker"}
+	for _, outcome := range []string{"accepted", "terminating", "absent", "invalid", "replacement", "old API"} {
+		t.Run(outcome, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/api/v1/sessions/s/reclaim-workload-pod" {
+					t.Errorf("request %s %s", r.Method, r.URL.Path)
+				}
+				var got WorkloadPodTarget
+				if err := json.NewDecoder(r.Body).Decode(&got); err != nil || got != target {
+					t.Errorf("target %+v, %v", got, err)
+				}
+				if outcome == "old API" {
+					http.NotFound(w, r)
+					return
+				}
+				receipt := WorkloadPodReceipt{SessionID: "s", Target: target, Outcome: outcome}
+				if outcome == "replacement" {
+					receipt.Target.UID = "new"
+					receipt.Outcome = "accepted"
+				}
+				_ = json.NewEncoder(w).Encode(receipt)
+			}))
+			defer srv.Close()
+			c := &Client{endpoint: srv.URL, http: srv.Client()}
+			receipt, err := c.ReclaimWorkloadPod(context.Background(), "s", target)
+			switch outcome {
+			case "accepted", "terminating", "absent":
+				if err != nil || receipt.Outcome != outcome {
+					t.Fatalf("receipt %+v, %v", receipt, err)
+				}
+			default:
+				if err == nil {
+					t.Fatalf("accepted invalid receipt: %+v", receipt)
+				}
+			}
+		})
+	}
+}
