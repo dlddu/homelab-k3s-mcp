@@ -452,12 +452,12 @@ func (f *fakeSessionPlatform) ListSessions(context.Context) ([]sessionplatform.S
 	return []sessionplatform.Session{}, nil
 }
 
-func (f *fakeSessionPlatform) ReadSession(_ context.Context, id string, offset int64) (*sessionplatform.ReadResult, error) {
+func (f *fakeSessionPlatform) ReadSession(_ context.Context, id string, read sessionplatform.ReadRequest) (*sessionplatform.ReadResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.readCalls = append(f.readCalls, readCall{id: id, offset: offset})
+	f.readCalls = append(f.readCalls, readCall{id: id, offset: read.Offset})
 	if f.readResponse != nil {
-		return f.readResponse(id, offset)
+		return f.readResponse(id, read.Offset)
 	}
 	return &sessionplatform.ReadResult{
 		Session: sessionplatform.Session{ID: id, State: "active"},

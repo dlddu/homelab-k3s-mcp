@@ -10,12 +10,12 @@ session-platform 세션의 누적 워크로드 출력을 오프셋 커서로 읽
   graceful 거부가 기본값이다.
 
 ## 도구 개요
-- 입력: `id`(필수 — 세션 id), `offset`(선택, 기본 0 — 이전 호출이 발급한 `nextOffset`)
+- 입력: `id`(필수 — 세션 id), `offset`(선택, 기본 0 — 이전 호출이 발급한 `nextOffset`), `ticket`(선택, 해당 세션의 write 영수증)
 - 동작: 제어면에 read를 요청해 `offset` 이후 누적된 출력 텍스트와 다음 커서를 받는다.
   `offset=0`은 세션 시작 이후 전체 출력을 반환한다. 워크로드 타입에 따라 반환되는 것이
   다르다 — `shell`은 PTY stdout/stderr 병합분, `claude-code`는 assistant 텍스트 델타와
   진단 stderr의 투영이다. 커서 규약(append-only 바이트 오프셋·비파괴)은 두 타입이 동일하다.
-- 반환: `payload`, `nextOffset`, `path`(어느 상태 분기로 처리됐는지), 처리 후 세션 상태
+- 반환: `payload`, `nextOffset`, `path`(어느 상태 분기로 처리됐는지), 처리 후 세션 상태. 제어면이 제공한 경우 페이지의 `turns` 및 요청 ticket에 해당하는 `turn`도 전달한다. 턴의 ticket·epoch·seq, 상태, 종료 시각과 최종 답변 원문으로 작업 결과를 대조할 수 있다.
 - 서버 요구 설정: `SESSION_PLATFORM_ENDPOINT` (session_list와 공유)
 - 어노테이션: `readOnlyHint=false`, `destructiveHint=false`, `idempotentHint=true`,
   `openWorldHint=true`

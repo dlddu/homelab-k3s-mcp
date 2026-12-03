@@ -15,7 +15,7 @@ session-platform 세션의 워크로드에 입력을 주입하는 도구.
 - 동작: 제어면에 write를 요청한다. 워크로드 타입에 따라 의미가 다르다 — `shell`은 PTY
   stdin 주입(명령·키 입력), `claude-code`는 프롬프트 1회 실행을 큐에 넣는다. 두 타입 모두
   **비블로킹**으로 반환하므로, 실행 결과는 이후 `session_read`로 회수한다.
-- 반환: `path`(어느 상태 분기로 처리됐는지), 처리 후 세션 상태
+- 반환: `path`(어느 상태 분기로 처리됐는지), 처리 후 세션 상태. 제어면이 접수 영수증을 반환하면 해당 `ticket`과 `accepted_seq`를 전달한다. 이 영수증은 접수 시점을 나타내며, 종료와 최종 답변은 이후 read에서 확인한다.
 - 서버 요구 설정: `SESSION_PLATFORM_ENDPOINT` (session_list와 공유)
 - 어노테이션: `readOnlyHint=false`, `destructiveHint=true`, `idempotentHint=false`,
   `openWorldHint=true`

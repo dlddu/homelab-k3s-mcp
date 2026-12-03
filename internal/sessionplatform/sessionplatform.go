@@ -140,15 +140,34 @@ type Session struct {
 	LastAccess       string `json:"lastAccess"`
 }
 
+// ReadRequest carries the absolute cursor and, for a targeted turn read, the
+// opaque ticket returned by the worker's write.
+type ReadRequest struct {
+	Offset int64  `json:"offset"`
+	Ticket string `json:"ticket,omitempty"`
+}
+
+type TicketTurn struct {
+	Ticket      string `json:"ticket,omitempty"`
+	Epoch       string `json:"epoch,omitempty"`
+	Seq         int    `json:"seq,omitempty"`
+	State       string `json:"state,omitempty"`
+	Status      string `json:"status,omitempty"`
+	EndedAt     string `json:"ended_at,omitempty"`
+	FinalAnswer string `json:"final_answer,omitempty"`
+}
+
 // ReadResult is one read of a session's accumulated output. Path names the
 // state branch the control plane took to serve the read ("active",
 // "idle->active->read" or "snapshot->restore->read"), and Session is the
 // session as it stands *after* the read.
 type ReadResult struct {
-	Session    Session `json:"session"`
-	Path       string  `json:"path"`
-	Payload    string  `json:"payload"`
-	NextOffset int64   `json:"nextOffset"`
+	Turn       *TicketTurn  `json:"turn,omitempty"`
+	Turns      []TicketTurn `json:"turns,omitempty"`
+	Session    Session      `json:"session"`
+	Path       string       `json:"path"`
+	Payload    string       `json:"payload"`
+	NextOffset int64        `json:"nextOffset"`
 }
 
 // WriteResult is one accepted write. Unlike ReadResult it carries no output:
@@ -160,8 +179,10 @@ type ReadResult struct {
 // "snapshot->restore->write") and Session is the session as it stands
 // afterwards.
 type WriteResult struct {
-	Session Session `json:"session"`
-	Path    string  `json:"path"`
+	Ticket      string  `json:"ticket,omitempty"`
+	AcceptedSeq *int    `json:"accepted_seq,omitempty"`
+	Session     Session `json:"session"`
+	Path        string  `json:"path"`
 }
 
 // WriteOptions are a write's optional choices beside its payload.
@@ -204,7 +225,7 @@ type Service interface {
 	RestoreSession(ctx context.Context, id string, opts RestoreOptions) (*Session, error)
 	GetSession(ctx context.Context, id string) (*Session, error)
 	ListSessions(ctx context.Context) ([]Session, error)
-	ReadSession(ctx context.Context, id string, offset int64) (*ReadResult, error)
+	ReadSession(ctx context.Context, id string, read ReadRequest) (*ReadResult, error)
 	WriteSession(ctx context.Context, id, payload string, opts WriteOptions) (*WriteResult, error)
 	// ToolApprovals is a passive read like ListSessions; DecideToolApproval is
 	// an access like WriteSession (tool_approvals.go).
@@ -261,7 +282,7 @@ func (u *Unavailable) ListSessions(context.Context) ([]Session, error) {
 }
 
 // ReadSession always fails with the configured reason.
-func (u *Unavailable) ReadSession(context.Context, string, int64) (*ReadResult, error) {
+func (u *Unavailable) ReadSession(context.Context, string, ReadRequest) (*ReadResult, error) {
 	return nil, unavailable(u.reason)
 }
 
@@ -613,18 +634,16 @@ func (c *Client) ListSessions(ctx context.Context) ([]Session, error) {
 
 // ReadSession returns the output this session accumulated after offset, plus
 // the cursor to pass on the next call.
-func (c *Client) ReadSession(ctx context.Context, id string, offset int64) (*ReadResult, error) {
+func (c *Client) ReadSession(ctx context.Context, id string, read ReadRequest) (*ReadResult, error) {
 	if id == "" {
 		return nil, invalidArgument("session id is required")
 	}
-	if offset < 0 {
-		return nil, invalidArgument(fmt.Sprintf("offset must be >= 0, got %d", offset))
+	if read.Offset < 0 {
+		return nil, invalidArgument(fmt.Sprintf("offset must be >= 0, got %d", read.Offset))
 	}
 
 	endpoint := c.endpoint + readPath(id)
-	body, err := json.Marshal(struct {
-		Offset int64 `json:"offset"`
-	}{Offset: offset})
+	body, err := json.Marshal(read)
 	if err != nil {
 		return nil, apiError(fmt.Sprintf("build request: %v", err))
 	}
