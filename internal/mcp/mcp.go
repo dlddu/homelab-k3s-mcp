@@ -50,6 +50,11 @@ type Handler struct {
 	pocketAide      pocketaide.Service
 	drop            drop.Service
 
+	// publisher performs approved GitHub publishes without handing the caller
+	// a credential. Nil means the deployment has not wired it, which the tool
+	// reports rather than falling back to anything.
+	publisher publisher
+
 	// gate is never nil — an unconfigured deployment gets a gate that refuses.
 	gate approvalgate.Gate
 
