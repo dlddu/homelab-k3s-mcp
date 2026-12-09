@@ -247,6 +247,20 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).opensearchDocumentDelete,
 	},
+	"db_query": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "reads a docstore SQL database; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).dbQuery,
+	},
+	"db_exec": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "writes a docstore SQL database; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).dbExec,
+	},
 	"session_create": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,

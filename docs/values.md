@@ -98,7 +98,8 @@
   OpenSearch REST 와이어 형식만 쓰고 인증(없음·basic·SigV4)을 설정으로 고르므로, OpenSearch로
   되돌아가는 것은 코드 변경 없는 설정 변경이다.
 - **관련 도구**: `opensearch_search`, `opensearch_document_put`,
-  `opensearch_document_delete`
+  `opensearch_document_delete`, `db_query`, `db_exec` (docstore 가 인덱스 옆에 두는 SQL
+  데이터베이스 — 검색보다 표가 맞는 기록용, 2026-12-10)
 
 ### V5: 클러스터 내부 앱 기능의 도구화
 

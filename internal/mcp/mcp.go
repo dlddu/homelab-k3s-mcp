@@ -46,6 +46,7 @@ type Handler struct {
 	aws             awsconfig.Service
 	grafana         grafana.Service
 	opensearch      opensearch.Service
+	sql             opensearch.SQLService
 	sessionPlatform sessionplatform.Service
 	pocketAide      pocketaide.Service
 	drop            drop.Service
@@ -153,6 +154,15 @@ func WithPocketAide(svc pocketaide.Service) Option {
 	}
 }
 
+// WithSQL installs the client of the backend's SQL databases.
+func WithSQL(svc opensearch.SQLService) Option {
+	return func(h *Handler) {
+		if svc != nil {
+			h.sql = svc
+		}
+	}
+}
+
 // WithDrop 은 drop 토큰 교환 클라이언트를 설치한다.
 func WithDrop(svc drop.Service) Option {
 	return func(h *Handler) {
@@ -180,6 +190,7 @@ func NewHandler(k8sSvc k8s.Service, ghSvc github.Service, awsSvc awsconfig.Servi
 		aws:             awsSvc,
 		grafana:         grafanaSvc,
 		opensearch:      osSvc,
+		sql:             opensearch.NewUnavailable(""),
 		sessionPlatform: sessionSvc,
 		pocketAide:      pocketaide.NewUnavailable(""),
 		drop:            drop.NewUnavailable(""),
@@ -1495,6 +1506,80 @@ func (h *Handler) opensearchDocumentDelete(ctx context.Context, raw json.RawMess
 		"id":     result.ID,
 		"result": result.Result,
 	}), nil
+}
+
+func (h *Handler) dbQuery(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	database, statement, params, rerr := parseSQLArgs(raw)
+	if rerr != nil {
+		return nil, rerr
+	}
+	obj, _ := decodeObject(raw)
+	var maxRows *int64
+	if v, present := obj["max_rows"]; present {
+		n, ok := intValue(v)
+		if !ok {
+			return nil, errf(-32602, "max_rows must be an integer")
+		}
+		maxRows = &n
+	}
+
+	result, err := h.sql.SQLQuery(ctx, database, statement, params, maxRows)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	return successResult(map[string]any{
+		"database":  database,
+		"columns":   result.Columns,
+		"rows":      result.Rows,
+		"row_count": result.RowCount,
+		"truncated": result.Truncated,
+	}), nil
+}
+
+func (h *Handler) dbExec(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	database, statement, params, rerr := parseSQLArgs(raw)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if obj, _ := decodeObject(raw); obj["max_rows"] != nil {
+		return nil, errf(-32602, "max_rows applies to db_query only")
+	}
+
+	result, err := h.sql.SQLExec(ctx, database, statement, params)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	return successResult(map[string]any{
+		"database":          database,
+		"rows_affected":     result.RowsAffected,
+		"last_insert_rowid": result.LastInsertRowID,
+	}), nil
+}
+
+// parseSQLArgs keeps an omitted params (nil: db_exec runs a batch) apart from
+// an empty one (one statement without placeholders).
+func parseSQLArgs(raw json.RawMessage) (string, string, []any, *rpcErr) {
+	obj, ok := decodeObject(raw)
+	if !ok {
+		return "", "", nil, errf(-32602, "arguments must be an object")
+	}
+	database := optionalString(obj, "database")
+	if database == nil || *database == "" {
+		return "", "", nil, errf(-32602, "database is required")
+	}
+	statement := optionalString(obj, "sql")
+	if statement == nil || strings.TrimSpace(*statement) == "" {
+		return "", "", nil, errf(-32602, "sql is required")
+	}
+	var params []any
+	if v, present := obj["params"]; present {
+		list, ok := v.([]any)
+		if !ok {
+			return "", "", nil, errf(-32602, "params must be an array")
+		}
+		params = list
+	}
+	return *database, *statement, params, nil
 }
 
 func optionalString(obj map[string]any, key string) *string {
