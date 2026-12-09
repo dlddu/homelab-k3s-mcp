@@ -1176,6 +1176,44 @@ const toolsListJSON = `{
       }
     },
     {
+      "name": "session_github_credentials_install",
+      "description": "Install a short-lived GitHub token (about one hour) for git and gh inside a 'claude-code' or 'codex-task' session-platform session, so that session's next turns can clone, push and open pull requests. The token is issued by that session's OWN pod — its K3s MCP sidecar calls github_app_installation_token with 'repositories' and 'permissions' exactly as given here — and written straight into that session's HOME: ~/.git-credentials (with a github.com credential helper in ~/.gitconfig) and gh's ~/.config/gh/hosts.yml. The token is never returned to you and never passes through this conversation: the result carries only expiresAt, repositorySelection, permissions, the files written, the session and the 'path' that served the call. Calling again replaces that session's github.com credentials, which is how to renew them after expiry. Like session_write it brings an idle session active; an archived (snapshot) session is refused, not restored — call session_restore first. Refusals arrive distinguished: an unknown id is a not-found error; another workload type (shell, codex-chat, minimax-code) or a malformed argument is an invalid-argument error; an API error naming 503 means that session's sidecar holds no K3s MCP token, and one naming 502 means the K3s MCP was asked and issued nothing — in both cases nothing was written. When this server calls as a tenant, only that tenant's sessions can be targeted. Requires SESSION_PLATFORM_ENDPOINT on the server.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Session id of the claude-code or codex-task session to install into, as reported by session_list or session_create."
+          },
+          "repositories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional repository names (without owner) to restrict the token to, as for github_app_installation_token. Omit for every repository the App is installed on."
+          },
+          "permissions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Optional map of permission name to access level (e.g. { \"contents\": \"write\", \"pull_requests\": \"write\" }), as for github_app_installation_token."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Install GitHub Credentials in Session",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "pocket_aide_notification_send",
       "description": "Send a plain push notification to the phone of the person who registered this server as a caller in PocketAide (dlddu/pocket-aide). The title and body arrive exactly as given on every device that person has registered, and PocketAide keeps the notification in that person's history together with the requester you write. requester is required: name who is asking for this notification in your own words — the person or agent and what it is working on (e.g. \"Claude Code 세션 — dear-baby 구버전 정리\" or \"reconciler 정합성 루프\"). It is shown as written and is not verified. No approval is created, so use it for status updates that need no decision (a long task finished, a job failed). The recipient is fixed by that registration and is not a parameter. Returns how many devices are registered (devices) and how many APNs accepted (sent); devices = 0 is not an error but means nobody was reached. Uses the same PocketAide address and service account token as the approval gate (APPROVAL_GATE_URL).",
       "inputSchema": {
