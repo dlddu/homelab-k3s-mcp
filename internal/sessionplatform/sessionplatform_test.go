@@ -853,6 +853,7 @@ func lifecycleStub(t *testing.T, status int, body string, delay time.Duration) (
 		create:    srv.Client(),
 		archive:   srv.Client(),
 		restore:   srv.Client(),
+		github:    srv.Client(),
 	}, &seen
 }
 
@@ -1337,5 +1338,61 @@ func TestRestoreAndRecoverSendMemoryMultiplier(t *testing.T) {
 				t.Fatalf("%s body = %q, want %q", r.path, r.body, tc.want)
 			}
 		}
+	}
+}
+
+func TestInstallGitHubCredentialsPostsTheArgumentsAndReadsTheMetadata(t *testing.T) {
+	result := `{"session":` + createdShell + `,"path":"active","expiresAt":"2026-12-09T15:00:00Z",
+  "repositorySelection":"selected","permissions":"contents=write","files":["~/.git-credentials"]}`
+	c, seen := lifecycleStub(t, http.StatusOK, result, 0)
+
+	got, err := c.InstallGitHubCredentials(context.Background(), "s-9", GitHubCredentialsRequest{
+		Repositories: []string{"session-platform"}, Permissions: map[string]string{"contents": "write"},
+	})
+	if err != nil {
+		t.Fatalf("InstallGitHubCredentials: %v", err)
+	}
+	if got.Session.ID != "s-9" || got.Path != "active" || got.ExpiresAt != "2026-12-09T15:00:00Z" ||
+		got.Permissions != "contents=write" || len(got.Files) != 1 {
+		t.Fatalf("result = %+v", got)
+	}
+	want := lifecycleRequest{method: http.MethodPost, path: sessionsPath + "/s-9/github-credentials",
+		body: `{"repositories":["session-platform"],"permissions":{"contents":"write"}}`}
+	if len(*seen) != 1 || (*seen)[0] != want {
+		t.Fatalf("requests = %+v, want [%+v]", *seen, want)
+	}
+
+	c, seen = lifecycleStub(t, http.StatusOK, result, 0)
+	if _, err := c.InstallGitHubCredentials(context.Background(), "s-9", GitHubCredentialsRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if (*seen)[0].body != "{}" {
+		t.Fatalf("empty request body = %q, want {} so the K3s MCP applies its own defaults", (*seen)[0].body)
+	}
+}
+
+func TestInstallGitHubCredentialsRefusalsAreDistinct(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		kind   errKind
+	}{
+		{http.StatusNotFound, kindNotFound},
+		{http.StatusBadRequest, kindInvalidArgument},
+		{http.StatusUnprocessableEntity, kindInvalidArgument},
+		{http.StatusConflict, kindConflict},
+		// The target session's sidecar, not this server, is what is missing.
+		{http.StatusServiceUnavailable, kindAPI},
+		{http.StatusBadGateway, kindAPI},
+	} {
+		c, _ := lifecycleStub(t, tc.status, `{"error":"refused"}`, 0)
+		_, err := c.InstallGitHubCredentials(context.Background(), "s-9", GitHubCredentialsRequest{})
+		var got *Error
+		if !errors.As(err, &got) || got.kind != tc.kind {
+			t.Errorf("status %d: err = %v, want kind %v", tc.status, err, tc.kind)
+		}
+	}
+	c, seen := lifecycleStub(t, http.StatusOK, "{}", 0)
+	if _, err := c.InstallGitHubCredentials(context.Background(), "", GitHubCredentialsRequest{}); err == nil || len(*seen) != 0 {
+		t.Fatalf("empty id: err = %v, requests = %v", err, *seen)
 	}
 }

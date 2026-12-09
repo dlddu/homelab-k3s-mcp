@@ -112,6 +112,7 @@
   도메인 기능을 다룬다. 같은 `kubectl exec`을 쓰더라도 목적이 앱 상태 조작이면 V5다.
 - **관련 도구**: `dear_baby_reset_user`, `session_create`, `session_list`, `session_read`,
   `session_write`, `session_delete`, `session_recover`, `session_archive`, `session_restore`,
+  `session_github_credentials_install`,
   `pocket_aide_notification_send`, `pocket_aide_chat_presence_get`,
   `drop_token_issue`
 

@@ -68,6 +68,7 @@ EXPECTED_TOOLS = {
     "session_recover",
     "session_archive",
     "session_restore",
+    "session_github_credentials_install",
     "session_tool_approvals",
     "session_tool_approval_decide",
     "pocket_aide_notification_send",

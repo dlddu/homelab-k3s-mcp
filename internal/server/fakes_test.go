@@ -345,6 +345,7 @@ type fakeSessionPlatform struct {
 	recoverCalls []string
 	recoverOpts  []sessionplatform.RestoreOptions
 	archiveCalls []string
+	githubCalls  []githubCredentialsCall
 	restoreCalls []string
 	restoreOpts  []sessionplatform.RestoreOptions
 	getCalls     []string
@@ -358,6 +359,7 @@ type fakeSessionPlatform struct {
 	deleteResponse    func(id string) error
 	recoverResponse   func(id string) (*sessionplatform.Session, error)
 	archiveResponse   func(id string) (*sessionplatform.Session, error)
+	githubResponse    func(id string, req sessionplatform.GitHubCredentialsRequest) (*sessionplatform.GitHubCredentialsResult, error)
 	restoreResponse   func(id string) (*sessionplatform.Session, error)
 	getResponse       func(id string) (*sessionplatform.Session, error)
 	listResponse      func() ([]sessionplatform.Session, error)
@@ -431,6 +433,27 @@ func (f *fakeSessionPlatform) RestoreSession(_ context.Context, id string, opts 
 
 // GetSession answers active unless a test says otherwise, so session_read and
 // session_write tests that are not about archived sessions pass its guard.
+type githubCredentialsCall struct {
+	id  string
+	req sessionplatform.GitHubCredentialsRequest
+}
+
+func (f *fakeSessionPlatform) InstallGitHubCredentials(_ context.Context, id string, req sessionplatform.GitHubCredentialsRequest) (*sessionplatform.GitHubCredentialsResult, error) {
+	f.mu.Lock()
+	f.githubCalls = append(f.githubCalls, githubCredentialsCall{id, req})
+	respond := f.githubResponse
+	f.mu.Unlock()
+	if respond != nil {
+		return respond(id, req)
+	}
+	return &sessionplatform.GitHubCredentialsResult{
+		Session:   sessionplatform.Session{ID: id, WorkloadType: "claude-code", State: "active", Pod: "session-" + id},
+		Path:      "active",
+		ExpiresAt: "2026-12-09T15:00:00Z", RepositorySelection: "selected", Permissions: "contents=write, metadata=read",
+		Files: []string{"~/.git-credentials", "~/.gitconfig", "~/.config/gh/hosts.yml", "~/.config/gh/config.yml"},
+	}, nil
+}
+
 func (f *fakeSessionPlatform) GetSession(_ context.Context, id string) (*sessionplatform.Session, error) {
 	f.mu.Lock()
 	f.getCalls = append(f.getCalls, id)

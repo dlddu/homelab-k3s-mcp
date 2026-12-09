@@ -268,6 +268,13 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).sessionRecover,
 	},
+	"session_github_credentials_install": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "has a session's own pod install a GitHub token through the session platform API; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).sessionGitHubCredentialsInstall,
+	},
 	"session_archive": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
