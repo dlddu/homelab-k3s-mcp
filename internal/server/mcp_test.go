@@ -111,6 +111,7 @@ func TestToolsListIncludesAllTools(t *testing.T) {
 		"github_commit_status_request",
 		"aws_config_get", "grafana_token",
 		"opensearch_search", "opensearch_document_put", "opensearch_document_delete",
+		"db_query", "db_exec",
 		"session_create", "session_list", "session_read", "session_write",
 		"session_tool_approvals", "session_tool_approval_decide", "session_delete",
 		"session_recover", "session_archive", "session_restore", "session_github_credentials_install",

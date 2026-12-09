@@ -97,7 +97,7 @@ func main() {
 	app := server.App(authCfg, k8sSvc, ghSvc, awsSvc, grafanaSvc, osSvc, sessionSvc,
 		mcp.WithGate(gate, gatedKinds), mcp.WithGateReader(gateReader),
 		mcp.WithGateCollectionReader(gateCollectionReader), mcp.WithEventSink(sink),
-		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc))
+		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc), mcp.WithSQL(osSvc))
 	srv := &http.Server{
 		Addr:    addr,
 		Handler: telemetry.Handler(app, "/healthz", "/readyz"),
@@ -213,18 +213,23 @@ func buildAWSService(ctx context.Context) awsconfig.Service {
 	return client
 }
 
-func buildOpenSearchService(ctx context.Context) opensearch.Service {
+func buildOpenSearchService(ctx context.Context) openSearchBackend {
 	client, err := opensearch.FromEnv(ctx)
 	if err != nil {
 		slog.Error("failed to initialize opensearch client; tools will return errors", "error", err)
 		return opensearch.NewUnavailable(err.Error())
 	}
 	if client == nil {
-		slog.Warn("OPENSEARCH_ENDPOINT not set: opensearch tools will return errors")
+		slog.Warn("OPENSEARCH_ENDPOINT not set: opensearch_* and db_* tools will return errors")
 		return opensearch.NewUnavailable("")
 	}
 	slog.Info("opensearch integration loaded", "auth", client.AuthMode())
 	return client
+}
+
+type openSearchBackend interface {
+	opensearch.Service
+	opensearch.SQLService
 }
 
 func buildSessionPlatformService() sessionplatform.Service {

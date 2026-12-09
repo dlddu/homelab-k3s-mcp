@@ -871,6 +871,71 @@ const toolsListJSON = `{
       }
     },
     {
+      "name": "db_query",
+      "description": "Run one read-only SQL statement on a named SQLite database kept by the docstore backend (the same server as the opensearch_* tools, which keeps SQL databases next to its indices). Provide 'database' and 'sql'; bind values with ? or ?N placeholders and 'params' (strings, numbers, booleans as 0/1, null; arrays and objects are bound as their JSON text, so json_extract works on them). Statements that would write (INSERT, UPDATE, DELETE, CREATE, ...) are refused here: use db_exec. Returns columns, rows (one array per row; blobs as {\"$base64\": ...}), row_count and truncated — rows stop at 'max_rows' (default 1000, maximum 10000) or about 1 MiB, and truncated says whether more were left. A database that does not exist yet is an error, not an empty result. Statements are interrupted after 30 seconds.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "type": "string",
+            "description": "Database name: 1-64 of [a-z0-9_-], starting with a letter or digit."
+          },
+          "sql": {
+            "type": "string",
+            "description": "Exactly one read-only SQLite statement (SELECT, WITH ... SELECT, read-only PRAGMA)."
+          },
+          "params": {
+            "type": "array",
+            "description": "Positional values for the ? / ?N placeholders. Optional."
+          },
+          "max_rows": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "description": "Maximum rows to return. Defaults to 1000."
+          }
+        },
+        "required": ["database", "sql"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Query docstore SQL Database",
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "db_exec",
+      "description": "Change a named SQLite database kept by the docstore backend: create tables and indexes, insert, update, delete. The database is created on first use. With 'params' (an array, possibly empty) 'sql' must be exactly one statement and its ? / ?N placeholders are bound from params; without 'params' the whole text runs as a batch of statements (e.g. CREATE TABLE ...; CREATE INDEX ...;). Each call is its own unit of work: wrap several statements in BEGIN; ... COMMIT; inside one batch to make them atomic — a transaction left open when the call ends is rolled back and reported as an error, and a failing batch rolls back its own transaction. Returns rows_affected (all rows changed by the call) and last_insert_rowid. Constraint violations, syntax errors, a locked database and the 30-second statement limit come back as errors with SQLite's message. Use db_query to read rows.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "type": "string",
+            "description": "Database name: 1-64 of [a-z0-9_-], starting with a letter or digit. Created if it does not exist."
+          },
+          "sql": {
+            "type": "string",
+            "description": "One statement when params is given; otherwise a batch of statements separated by semicolons."
+          },
+          "params": {
+            "type": "array",
+            "description": "Positional values for the ? / ?N placeholders of a single statement. Omit to run sql as a batch."
+          }
+        },
+        "required": ["database", "sql"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Execute on docstore SQL Database",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "grafana_token",
       "description": "Mint a short-lived Grafana Cloud token (valid 1 hour) scoped to metrics, log and trace read access, and return it with the static query endpoints and instance IDs needed to use it. The Grafana Cloud metrics (Mimir/Prometheus), logs (Loki) and traces (Tempo, queried under /tempo, e.g. /tempo/api/search with TraceQL) endpoints use HTTP Basic auth where the password is this token and the username is the data source's numeric instance ID, so the token alone is not enough. The access policy and one-hour TTL are fixed on the server, so this tool takes no arguments. Returns a text/plain .env file with GRAFANA_METRICS_URL, GRAFANA_METRICS_USER, GRAFANA_LOGS_URL, GRAFANA_LOGS_USER, GRAFANA_TRACES_URL and GRAFANA_TRACES_USER (the traces pair only when the server has GRAFANA_TRACES_URL and GRAFANA_TRACES_USER set) and GRAFANA_TOKEN (the shared password). Requires GRAFANA_ISSUER_TOKEN, GRAFANA_READ_POLICY_ID, GRAFANA_REGION, GRAFANA_METRICS_URL, GRAFANA_METRICS_USER, GRAFANA_LOGS_URL and GRAFANA_LOGS_USER on the server.",
       "inputSchema": {

@@ -60,6 +60,8 @@ EXPECTED_TOOLS = {
     "opensearch_search",
     "opensearch_document_put",
     "opensearch_document_delete",
+    "db_query",
+    "db_exec",
     "session_create",
     "session_list",
     "session_read",
