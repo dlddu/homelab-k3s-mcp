@@ -98,7 +98,8 @@
   OpenSearch REST 와이어 형식만 쓰고 인증(없음·basic·SigV4)을 설정으로 고르므로, OpenSearch로
   되돌아가는 것은 코드 변경 없는 설정 변경이다.
 - **관련 도구**: `opensearch_search`, `opensearch_document_put`,
-  `opensearch_document_delete`
+  `opensearch_document_delete`, `db_query`, `db_exec` (docstore 가 인덱스 옆에 두는 SQL
+  데이터베이스 — 검색보다 표가 맞는 기록용, 2026-12-10)
 
 ### V5: 클러스터 내부 앱 기능의 도구화
 
@@ -112,6 +113,7 @@
   도메인 기능을 다룬다. 같은 `kubectl exec`을 쓰더라도 목적이 앱 상태 조작이면 V5다.
 - **관련 도구**: `dear_baby_reset_user`, `session_create`, `session_list`, `session_read`,
   `session_write`, `session_delete`, `session_recover`, `session_archive`, `session_restore`,
+  `session_github_credentials_install`,
   `pocket_aide_notification_send`, `pocket_aide_chat_presence_get`,
   `drop_token_issue`
 

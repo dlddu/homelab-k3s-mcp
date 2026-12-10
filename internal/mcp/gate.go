@@ -254,6 +254,20 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).opensearchDocumentDelete,
 	},
+	"db_query": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "reads a docstore SQL database; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).dbQuery,
+	},
+	"db_exec": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "writes a docstore SQL database; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).dbExec,
+	},
 	"session_create": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
@@ -274,6 +288,13 @@ var toolRegistry = map[string]toolEntry{
 			reason: "recovers a session through the session platform API; reaches no kubernetes resource",
 		}},
 		handle: (*Handler).sessionRecover,
+	},
+	"session_github_credentials_install": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "has a session's own pod install a GitHub token through the session platform API; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).sessionGitHubCredentialsInstall,
 	},
 	"session_archive": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{

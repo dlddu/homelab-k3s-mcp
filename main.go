@@ -98,7 +98,7 @@ func main() {
 	app := server.App(authCfg, k8sSvc, ghSvc, awsSvc, grafanaSvc, osSvc, sessionSvc,
 		mcp.WithGate(gate, gatedKinds), mcp.WithGateReader(gateReader),
 		mcp.WithGateCollectionReader(gateCollectionReader), mcp.WithEventSink(sink),
-		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc),
+		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc), mcp.WithSQL(osSvc),
 		mcp.WithPublisher(buildPublisher(ghSvc)))
 	srv := &http.Server{
 		Addr:    addr,
@@ -215,18 +215,23 @@ func buildAWSService(ctx context.Context) awsconfig.Service {
 	return client
 }
 
-func buildOpenSearchService(ctx context.Context) opensearch.Service {
+func buildOpenSearchService(ctx context.Context) openSearchBackend {
 	client, err := opensearch.FromEnv(ctx)
 	if err != nil {
 		slog.Error("failed to initialize opensearch client; tools will return errors", "error", err)
 		return opensearch.NewUnavailable(err.Error())
 	}
 	if client == nil {
-		slog.Warn("OPENSEARCH_ENDPOINT not set: opensearch tools will return errors")
+		slog.Warn("OPENSEARCH_ENDPOINT not set: opensearch_* and db_* tools will return errors")
 		return opensearch.NewUnavailable("")
 	}
 	slog.Info("opensearch integration loaded", "auth", client.AuthMode())
 	return client
+}
+
+type openSearchBackend interface {
+	opensearch.Service
+	opensearch.SQLService
 }
 
 func buildSessionPlatformService() sessionplatform.Service {
@@ -236,7 +241,7 @@ func buildSessionPlatformService() sessionplatform.Service {
 		return sessionplatform.NewUnavailable(err.Error())
 	}
 	if client == nil {
-		slog.Warn("SESSION_PLATFORM_ENDPOINT not set: session_create, session_list, session_read, session_write, session_delete, session_recover, session_archive and session_restore tools will return errors")
+		slog.Warn("SESSION_PLATFORM_ENDPOINT not set: session_create, session_list, session_read, session_write, session_delete, session_recover, session_archive, session_restore and session_github_credentials_install tools will return errors")
 		return sessionplatform.NewUnavailable("")
 	}
 	slog.Info("session platform integration loaded")
