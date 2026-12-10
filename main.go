@@ -94,10 +94,24 @@ func main() {
 		authCfg.RecordTo(sink)
 	}
 
-	app := server.App(authCfg, k8sSvc, ghSvc, awsSvc, grafanaSvc, osSvc, sessionSvc,
+	opts := []mcp.Option{
 		mcp.WithGate(gate, gatedKinds), mcp.WithGateReader(gateReader),
 		mcp.WithGateCollectionReader(gateCollectionReader), mcp.WithEventSink(sink),
-		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc), mcp.WithSQL(osSvc))
+		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc), mcp.WithSQL(osSvc),
+	}
+	// SESSION_CREATE_WAIT moves the session_create wait cap into the environment so
+	// a harness can stand up a deployment whose cap is shorter than the control
+	// plane's provisioning time. It is unset in every production deployment, so
+	// the cap stays defaultSessionCreateWait and the visible behaviour of
+	// session_create does not change.
+	if raw := os.Getenv("SESSION_CREATE_WAIT"); raw != "" {
+		if d := mcp.SessionCreateWaitFromEnv(raw); d > 0 {
+			opts = append(opts, mcp.WithSessionCreateWait(d))
+		} else {
+			slog.Warn("SESSION_CREATE_WAIT is not a positive Go duration; keeping the default wait cap", "value", raw)
+		}
+	}
+	app := server.App(authCfg, k8sSvc, ghSvc, awsSvc, grafanaSvc, osSvc, sessionSvc, opts...)
 	srv := &http.Server{
 		Addr:    addr,
 		Handler: telemetry.Handler(app, "/healthz", "/readyz"),
