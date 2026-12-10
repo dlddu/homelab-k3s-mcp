@@ -114,12 +114,16 @@
 - **기대 결과**: (a) 상한 안에 `isError=false`, `pending: true`, `session.state="starting"`, 이름을 가리키는
   `message`. (b) 제어면 요청이 취소되지 않는다. (c) 제어면 요청이 완료된다. (d) `pending` 없이 활성 세션
   (e) (a) 직후 `pendingCreates`에 그 이름이 `starting`으로, (c) 뒤에는 실패면 `failed`와 제어면 오류,
-  성공이면 `created`와 세션 `id`로 나타난다. 상한 안에 끝난 생성만 있으면 `pendingCreates`가 없다
+  성공이면 `created`와 세션 `id`로 나타난다. (c) 뒤의 끝난 항목에는 그 끝난 시각 `finishedAt`(RFC3339)이
+  함께 실리고, 끝나지 않은 항목은 시작한 뒤 약 1시간이 지나면 목록에서 사라진다. 상한 안에 끝난 생성만
+  있으면 `pendingCreates`가 없다
 - **검증 AC**: AC7
 - **자동화**: Go 단위 `internal/server/session_create_wait_test.go`
   (`TestSessionCreateAnswersPendingWhenControlPlaneIsSlow`, `TestSessionCreateKeepsTheControlPlaneRequestAfterAnswering`,
   `TestSessionCreateWithinTheWaitReturnsTheSession`), `internal/server/session_create_outcome_test.go`
-  (`TestSessionListReportsHowAPendingCreateEnded`, `TestSessionListOmitsPendingCreatesWhenNoneWerePending`) + 통합 (미작성)
+  (`TestSessionListReportsHowAPendingCreateEnded`, `TestSessionListOmitsPendingCreatesWhenNoneWerePending`),
+  `internal/mcp/session_create_tracker_test.go`
+  (`TestCreateTrackerDropsUnansweredCreatesAfterAnHour`, `TestCreateTrackerKeepsFinishedCreateForFifteenMinutes`) + 통합 (미작성)
 
 ### 시나리오 8: 메모리 등급 옵션이 제어면에 그대로 실린다
 - **사전 조건**: 서버에 `SESSION_PLATFORM_ENDPOINT` 배선, 메모리 등급 옵션(session-platform
