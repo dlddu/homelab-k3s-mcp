@@ -94,6 +94,24 @@ func WithSessionCreateWait(d time.Duration) Option {
 	return func(h *Handler) { h.sessionCreateWait = d }
 }
 
+// SessionCreateWaitFromEnv reads the session_create wait cap from an environment
+// value written as a Go duration ("1s", "500ms"). An empty value means "not
+// configured" and an unparsable one is refused the same way, so a deployment that
+// does not set it keeps defaultSessionCreateWait and the visible behaviour of
+// session_create does not change. It exists so a test harness can stand up a
+// deployment whose cap is shorter than the control plane's provisioning time.
+func SessionCreateWaitFromEnv(raw string) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return 0
+	}
+	return d
+}
+
 // WithSessionArchiveWait sets how long session_archive waits before answering pending.
 func WithSessionArchiveWait(d time.Duration) Option {
 	return func(h *Handler) { h.sessionArchiveWait = d }
