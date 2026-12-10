@@ -56,6 +56,7 @@ EXPECTED_TOOLS = {
     "grafana_token",
     "github_app_installation_token",
     "github_commit_status_request",
+    "github_publish",
     "aws_config_get",
     "opensearch_search",
     "opensearch_document_put",

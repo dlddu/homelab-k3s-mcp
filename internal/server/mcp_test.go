@@ -108,7 +108,7 @@ func TestToolsListIncludesAllTools(t *testing.T) {
 		"resource_delete_collection",
 		"resource_exec", "resource_attach", "resource_port_forward", "resource_proxy",
 		"dear_baby_reset_user", "github_app_installation_token",
-		"github_commit_status_request",
+		"github_commit_status_request", "github_publish",
 		"aws_config_get", "grafana_token",
 		"opensearch_search", "opensearch_document_put", "opensearch_document_delete",
 		"db_query", "db_exec",
