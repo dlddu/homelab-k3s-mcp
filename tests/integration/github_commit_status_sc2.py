@@ -1,5 +1,4 @@
-"""Deployed-server e2e for github-commit-status/AC2 (서버는 GitHub 에 닿지 않고 자격증명을 다루지 않는다).
-
+"""
 검증 시나리오: test-github-commit-status.md#시나리오 2
 실행 대상: primary
 병렬 레인: github-app

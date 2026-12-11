@@ -28,7 +28,7 @@ var (
 	statusStateOK = map[string]bool{"error": true, "failure": true, "pending": true, "success": true}
 )
 
-// CommitStatusRequest is one commit status the caller asks the owner to approve; it carries everything PocketAide needs to write the status later.
+// CommitStatusRequest is one commit status the caller asks the owner to approve.
 type CommitStatusRequest struct {
 	Repository  string
 	SHA         string
@@ -180,7 +180,6 @@ func (c *Client) RequestCommitStatus(ctx context.Context, in CommitStatusRequest
 	return &out, nil
 }
 
-// RequestCommitStatus always fails with the configured reason.
 func (u *Unavailable) RequestCommitStatus(context.Context, CommitStatusRequest) (*CommitStatusTicket, error) {
 	return nil, unavailable(u.reason)
 }

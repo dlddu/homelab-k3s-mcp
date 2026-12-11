@@ -1,5 +1,4 @@
-"""Deployed-server e2e for session-restore/AC4 (도구 표기).
-
+"""
 검증 시나리오: test-session-restore.md#시나리오 4
 실행 대상: primary
 병렬 레인: session

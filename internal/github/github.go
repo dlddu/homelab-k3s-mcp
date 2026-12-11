@@ -52,7 +52,6 @@ const (
 	kindInvalid
 )
 
-// Error is the error type returned by Service.
 type Error struct {
 	kind errKind
 	msg  string
@@ -78,7 +77,6 @@ func rejected(msg string) *Error    { return &Error{kind: kindRejected, msg: msg
 // Unavailable reports whether this is the "not configured" kind.
 func (e *Error) Unavailable() bool { return e.kind == kindUnavailable }
 
-// InstallationToken is the GitHub-shaped installation access token response.
 type InstallationToken struct {
 	Token               string         `json:"token"`
 	ExpiresAt           string         `json:"expires_at"`
@@ -86,7 +84,6 @@ type InstallationToken struct {
 	RepositorySelection string         `json:"repository_selection,omitempty"`
 }
 
-// Service mints installation tokens for the configured GitHub App.
 type Service interface {
 	CreateInstallationToken(ctx context.Context, repositories []string, permissions map[string]any) (*InstallationToken, error)
 }
@@ -96,7 +93,6 @@ type Unavailable struct {
 	reason string
 }
 
-// NewUnavailable builds an Unavailable service with the given reason.
 func NewUnavailable(reason string) *Unavailable {
 	if reason == "" {
 		reason = "github app credentials are not configured"
@@ -108,7 +104,6 @@ func (u *Unavailable) CreateInstallationToken(context.Context, []string, map[str
 	return nil, unavailable(u.reason)
 }
 
-// Client is the live GitHub App implementation of Service.
 type Client struct {
 	clientID       string
 	installationID int64
@@ -118,7 +113,6 @@ type Client struct {
 	http           *http.Client
 }
 
-// FromEnv builds a Client from the GITHUB_APP_* environment variables.
 func FromEnv() (*Client, error) {
 	clientID := os.Getenv("GITHUB_APP_CLIENT_ID")
 	if clientID == "" {
@@ -280,8 +274,8 @@ func (c *Client) revokeToken(ctx context.Context, token string) error {
 	return nil
 }
 
-// mintInstallationToken is the raw exchange behind the token tool; AC5's guard
-// runs before it, in effectivePermissions.
+// mintInstallationToken is the raw exchange behind the token tool; the permission
+// guard runs before it, in effectivePermissions.
 func (c *Client) mintInstallationToken(ctx context.Context, jwtToken string, body map[string]any) (*InstallationToken, error) {
 	url := fmt.Sprintf("%s/app/installations/%d/access_tokens", c.apiBase, c.installationID)
 

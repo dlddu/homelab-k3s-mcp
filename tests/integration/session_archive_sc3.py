@@ -1,5 +1,4 @@
-"""Deployed-server e2e for session-archive/AC3 (거부 응답의 구분 전달).
-
+"""
 검증 시나리오: test-session-archive.md#시나리오 3
 실행 대상: primary
 병렬 레인: session
