@@ -50,7 +50,7 @@
 - **자동화**: Go 단위 `internal/server/session_tool_approvals_test.go`
   (`TestSessionToolApprovalDecideRejectsUnboundDecisions` — 거부마다 제어면 호출 0건을 함께
   단언한다, `TestSessionToolApprovalToolsAreDeclared` — 스키마의 `required`와 `enum`) +
-  통합 `(미작성)`
+  통합 `tests/integration/session_tool_approvals_sc3.py`
 
 ### 시나리오 4: 거부가 구분되어 전달된다
 - **사전 조건**: 제어면이 404·409·422를 돌려주는 상황
@@ -71,7 +71,7 @@
   서버와 다른 도구는 계속 동작한다.
 - **검증 AC**: AC5
 - **자동화**: Go 단위 `internal/server/session_tool_approvals_test.go`
-  (`TestSessionToolApprovalsNeedTheControlPlane`) + 통합 `(미작성)`
+  (`TestSessionToolApprovalsNeedTheControlPlane`) + 통합 `tests/integration/session_tool_approvals_sc5.py`
 
 ### 시나리오 6: 표면의 표기
 - **사전 조건**: 없음
@@ -81,4 +81,4 @@
   `idempotentHint=false`다.
 - **검증 AC**: AC6
 - **자동화**: Go 단위 `internal/server/session_tool_approvals_test.go`
-  (`TestSessionToolApprovalToolsAreDeclared`) + 통합 `(미작성)`
+  (`TestSessionToolApprovalToolsAreDeclared`) + 통합 `tests/integration/session_tool_approvals_sc6.py`
