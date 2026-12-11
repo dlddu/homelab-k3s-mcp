@@ -124,11 +124,14 @@
 ### 시나리오 8: 메모리 등급 옵션이 제어면에 그대로 실린다
 - **사전 조건**: 서버에 `SESSION_PLATFORM_ENDPOINT` 배선, 메모리 등급 옵션(session-platform
   `control-plane/api/openapi.yaml`의 `memoryMultiplier`)을 받는 제어면
-- **실행 단계**: (a) `session_create`에 `workloadType=claude-code`, `memoryMultiplier=4` → (b) 같은
+- **실행 단계**: (a) `session_create`에 `workloadType=shell`, `memoryMultiplier=4` → (b) 같은
   호출에서 `memoryMultiplier` 생략 → (c) `memoryMultiplier`에 `"4"`·`3`·`2.5`를 각각 준 호출
+  (이 픽스처가 배선하는 워크로드 타입은 `shell` 하나다 — `claude-code` 타입은 자격 증명 Secret 과
+  자격 프록시 사이드카가 필요해 이 하네스에서 뜨지 않는다. 메모리 등급은 배치 가능한 타입 위에서
+  관측하고 `claude-code` 경로의 본문 전달은 Go 단위가 맡는다)
 - **기대 결과**: (a) 제어면이 받은 본문의 `memoryMultiplier`가 `4`이고 반환 세션의 `memoryMultiplier`도
   `4`다. (b) 본문에 `memoryMultiplier`가 없고 반환 세션에도 없다. (c) 제어면에 요청이 가지 않고 `-32602`
 - **검증 AC**: AC8
 - **자동화**: Go 단위 `internal/sessionplatform/sessionplatform_test.go`(`TestCreateSessionSendsMemoryMultiplier`)
   + `internal/server/mcp_test.go`(`TestSessionCreatePassesMemoryMultiplierThrough`,
-  `TestSessionCreateRejectsBadArguments`) + 통합 (미작성)
+  `TestSessionCreateRejectsBadArguments`) + 통합 `tests/integration/session_create_sc8.py`
