@@ -31,8 +31,6 @@ func approvalPage() *sessionplatform.ToolApprovalPage {
 	}
 }
 
-// Both tools are declared on the surface, with the shape the owner needs to
-// bind a decision to the call it reads.
 func TestSessionToolApprovalToolsAreDeclared(t *testing.T) {
 	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), &fakeSessionPlatform{})
 	tools := toolsList(t, app)
@@ -78,8 +76,6 @@ func TestSessionToolApprovalToolsAreDeclared(t *testing.T) {
 	}
 }
 
-// session-platform AC-E2: the owner reads the waiting call as the model made
-// it — tool, arguments, hash and the run's epoch — which is what a decision
 // has to carry back.
 func TestSessionToolApprovalsListsWhatWaits(t *testing.T) {
 	fake := &fakeSessionPlatform{approvalsResponse: func(string) (*sessionplatform.ToolApprovalPage, error) {
@@ -120,7 +116,6 @@ func TestSessionToolApprovalsListsWhatWaits(t *testing.T) {
 	}
 }
 
-// The decision reaches the control plane with all three bindings unchanged.
 func TestSessionToolApprovalDecidePassesTheBindingsThrough(t *testing.T) {
 	fake := &fakeSessionPlatform{}
 	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), fake)
@@ -150,7 +145,6 @@ func TestSessionToolApprovalDecidePassesTheBindingsThrough(t *testing.T) {
 		t.Fatalf("decision = %+v, want %+v", got.decision, want)
 	}
 
-	// A denial travels the same way; the note is what the model receives.
 	body = callTool(t, app, 302, "session_tool_approval_decide", map[string]any{
 		"id": "s-1", "approvalId": "ap_2", "decision": "deny",
 		"argsHash": testApprovalHash, "epoch": testApprovalEpoch, "note": "not on production data",

@@ -33,7 +33,6 @@ const (
 	kindAPI
 )
 
-// Error is the error type returned by Service.
 type Error struct {
 	kind errKind
 	msg  string
@@ -80,7 +79,6 @@ type Unavailable struct {
 	reason string
 }
 
-// NewUnavailable builds an Unavailable service with the given reason.
 func NewUnavailable(reason string) *Unavailable {
 	if reason == "" {
 		reason = "PocketAide is not configured (APPROVAL_GATE_URL)"
@@ -88,19 +86,17 @@ func NewUnavailable(reason string) *Unavailable {
 	return &Unavailable{reason: reason}
 }
 
-// Notify always fails with the configured reason.
 func (u *Unavailable) Notify(context.Context, string, string, string) (*Result, error) {
 	return nil, unavailable(u.reason)
 }
 
-// Client is the live PocketAide implementation of Service.
 type Client struct {
 	baseURL   string
 	tokenFile string
 	http      *http.Client
 }
 
-// New builds a Client. tokenFile is read on every call because the kubelet rotates the projected token in place.
+// tokenFile is read on every call because the kubelet rotates the projected token in place.
 func New(baseURL, tokenFile string, httpClient *http.Client) *Client {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: requestTimeout}
@@ -159,7 +155,6 @@ func ValidateTitle(title string) error {
 	return nil
 }
 
-// ValidateRequester requires a requester of 1 to MaxRequesterRunes characters after trimming.
 func ValidateRequester(requester string) error {
 	requester = strings.TrimSpace(requester)
 	if requester == "" {
@@ -171,7 +166,6 @@ func ValidateRequester(requester string) error {
 	return nil
 }
 
-// Notify posts one notification and reports how many devices received it.
 func (c *Client) Notify(ctx context.Context, title, body, requester string) (*Result, error) {
 	if err := ValidateTitle(title); err != nil {
 		return nil, err

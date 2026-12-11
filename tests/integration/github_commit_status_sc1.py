@@ -1,5 +1,4 @@
-"""Deployed-server e2e for github-commit-status/AC1 (요청은 PocketAide 에 쌓이고 도구는 바로 돌아온다).
-
+"""
 검증 시나리오: test-github-commit-status.md#시나리오 1
 실행 대상: primary
 병렬 레인: github-app

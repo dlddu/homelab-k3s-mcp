@@ -1,8 +1,3 @@
-// A claude-code turn's tool calls, waiting on the session owner (session-platform
-// AC-E2, 「턴 중 도구 승인」). A write that asked for them (WriteOptions.ToolApprovals)
-// queues a turn whose tool calls stop for a decision; this file is how the owner
-// reads what is waiting and decides it.
-//
 // The decision names the exact call it was taken on — the request id, the hash
 // of the arguments the model asked for, and the epoch of the run that put it up.
 // The control plane and the session's agent bind it to all three, so a decision
@@ -39,16 +34,12 @@ const (
 // PendingToolApproval is one tool call the running turn waits on.
 type PendingToolApproval struct {
 	ID string `json:"id"`
-	// Tool is the tool the model asked to use and Input the arguments it asked
-	// for — what the owner reads to decide. The arguments are the model's own
-	// and an approval runs them unchanged.
+	// Tool and Input are the model's own and an approval runs them unchanged.
 	Tool  string          `json:"tool"`
 	Input json.RawMessage `json:"input"`
-	// ArgsHash names this exact call: a sha256 over the tool and its
-	// arguments. A decision carries it back.
+	// ArgsHash names the exact call a decision is taken on - a sha256 over the tool and its arguments.
 	ArgsHash string `json:"argsHash"`
-	// ToolUseID is the SDK's own id for the call, for matching it against the
-	// turn's output. It may be empty.
+	// ToolUseID is the SDK's own id for the call, for matching it against the turn's output; it may be empty.
 	ToolUseID string `json:"toolUseId"`
 	// Epoch names the run of the session that put the call up.
 	Epoch     string `json:"epoch"`
@@ -56,16 +47,14 @@ type PendingToolApproval struct {
 	ExpiresAt string `json:"expiresAt"`
 }
 
-// ToolApprovalPage is what the owner reads: the run's epoch and the calls
-// waiting in it, oldest first.
+// ToolApprovalPage is what the owner reads: the run's epoch and the calls waiting in it, oldest first.
 type ToolApprovalPage struct {
 	Epoch     string                `json:"epoch"`
 	Approvals []PendingToolApproval `json:"approvals"`
 }
 
 // ToolApprovalDecision is one decision on one call. Every field but Reason is
-// required — a decision that does not name the call it was taken on is refused
-// before it is sent.
+// required - a decision that does not name the call it was taken on is refused before it is sent.
 type ToolApprovalDecision struct {
 	Decision string `json:"decision"`
 	ArgsHash string `json:"argsHash"`
@@ -73,8 +62,7 @@ type ToolApprovalDecision struct {
 	Reason   string `json:"reason,omitempty"`
 }
 
-// ToolApprovals lists the tool calls a claude-code session's running turn put
-// to its owner. It is a passive read, like ListSessions: it never promotes an
+// ToolApprovals is a passive read, like ListSessions: it never promotes an
 // idle session or restores a snapshot, and a session without a live pod has no
 // running turn, so nothing waits.
 func (c *Client) ToolApprovals(ctx context.Context, id string) (*ToolApprovalPage, error) {
@@ -115,10 +103,9 @@ func (c *Client) ToolApprovals(ctx context.Context, id string) (*ToolApprovalPag
 	return &parsed, nil
 }
 
-// DecideToolApproval relays the owner's decision to the turn waiting on it.
 // Deciding is an access, like a write. A refusal arrives distinguished: not
 // found when the call is no longer waiting (decided, closed with its turn, or
-// past its window — nothing to retry), and conflict when the decision names
+// past its window - nothing to retry), and conflict when the decision names
 // another call or an earlier run, which means reading the list again rather
 // than sending the same decision.
 func (c *Client) DecideToolApproval(ctx context.Context, id, approvalID string, decision ToolApprovalDecision) error {

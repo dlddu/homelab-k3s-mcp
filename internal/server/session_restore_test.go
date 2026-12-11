@@ -159,9 +159,6 @@ func TestSessionRestoreUnavailableReturnsToolError(t *testing.T) {
 	}
 }
 
-// prd-session-read AC2 · prd-session-write AC2: an archived session is
-// refused, nothing reaches its read or write endpoint, and the refusal names
-// session_restore.
 func TestSessionReadAndWriteRefuseAnArchivedSession(t *testing.T) {
 	for _, tc := range []struct {
 		tool string
@@ -259,7 +256,6 @@ func TestSessionRestorePassesMemoryMultiplierThrough(t *testing.T) {
 	}
 }
 
-// session_recover takes the same memoryMultiplier.
 func TestSessionRecoverPassesMemoryMultiplierThrough(t *testing.T) {
 	fake := &fakeSessionPlatform{}
 	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), fake)

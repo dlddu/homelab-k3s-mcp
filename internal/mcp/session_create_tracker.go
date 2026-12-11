@@ -15,10 +15,7 @@ const (
 	trackedCreateAbandon = time.Hour
 )
 
-// createTracker remembers the session_create calls this server answered
-// pending, and how they ended, so session_list can tell a create still
-// provisioning from one that failed after the caller left (AC7). It is memory
-// only: a restart of this server forgets them.
+// It is memory only: a restart of this server forgets them.
 type createTracker struct {
 	mu      sync.Mutex
 	entries []*trackedCreate
@@ -38,7 +35,6 @@ func newCreateTracker() *createTracker {
 	return &createTracker{now: time.Now}
 }
 
-// A nil tracker (a Handler built without NewHandler) tracks nothing.
 func (t *createTracker) add(name, workloadType string, startedAt time.Time) *trackedCreate {
 	if t == nil {
 		return nil
@@ -64,7 +60,6 @@ func (t *createTracker) finish(entry *trackedCreate, created *sessionplatform.Se
 	entry.id = created.ID
 }
 
-// report prunes expired entries and returns the rest, oldest first.
 func (t *createTracker) report() []any {
 	if t == nil {
 		return nil
