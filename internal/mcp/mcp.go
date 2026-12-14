@@ -1230,7 +1230,7 @@ func memoryMultiplierArg(obj map[string]any) (*int, *rpcErr) {
 	}
 	n, ok := intValue(v)
 	if !ok || !slices.Contains(memoryTiers, n) {
-		return nil, errf(-32602, "memoryMultiplier must be one of "+memoryTiersMessage())
+		return nil, errf(-32602, "memoryMultiplier must be one of %s", memoryTiersMessage())
 	}
 	m := int(n)
 	return &m, nil
