@@ -212,10 +212,10 @@ type CreateRequest struct {
 	// (session-platform AC-L1). nil leaves the default; an empty list would be
 	// dropped by omitempty and silently mean the same, so callers refuse it.
 	Plugins []string `json:"plugins,omitempty"`
-	// MemoryMultiplier multiplies the workload container's memory
-	// request/limit (session-platform `control-plane/api/openapi.yaml`
-	// `memoryMultiplier`: 1, 2, 4 or 8). 0 is dropped by omitempty and the
-	// control plane uses tier 1.
+	// MemoryMultiplier picks the workload container's memory tier
+	// (session-platform `control-plane/api/openapi.yaml`
+	// `memoryMultiplier`: 1, 2, 4, 8, 16 or 32). 0 is dropped by omitempty and
+	// the control plane uses its default tier.
 	MemoryMultiplier int `json:"memoryMultiplier,omitempty"`
 }
 
