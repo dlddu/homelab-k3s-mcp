@@ -11,16 +11,17 @@ session-platform 세션의 워크로드에 입력을 주입하는 도구.
 
 ## 도구 개요
 - 입력: `id`(필수 — 세션 id), `payload`(필수 — 주입할 입력), `toolApprovals`(선택 —
-  `claude-code` 턴의 도구 호출을 세션 소유자의 결정에 건다, 생략 시 걸지 않는다, AC6)
+  `claude-code` 턴의 도구 호출을 세션 소유자의 결정에 건다, 생략 시 걸지 않는다, AC6),
+  `turnKey`(선택 — 이 write가 만드는 턴에 호출자가 붙이는 이름, AC1)
 - 동작: 제어면에 write를 요청한다. 워크로드 타입에 따라 의미가 다르다 — `shell`은 PTY
   stdin 주입(명령·키 입력), `claude-code`는 프롬프트 1회 실행을 큐에 넣는다. 두 타입 모두
   **비블로킹**으로 반환하므로, 실행 결과는 이후 `session_read`로 회수한다.
-- 반환: `path`(어느 상태 분기로 처리됐는지), 처리 후 세션 상태
+- 반환: `path`(어느 상태 분기로 처리됐는지), 처리 후 세션 상태. 제어면이 접수 영수증을 반환하면 해당 `ticket`과 `accepted_seq`를 전달한다. 이 영수증은 접수 시점을 나타내며, 종료와 최종 답변은 이후 read에서 확인한다. `turnKey`를 준 write는 세션이 그 키를 기억했다는 표시로 `turn_key`를, 이미 받은 키였으면 `replayed: true`를 함께 전달한다.
 - 서버 요구 설정: `SESSION_PLATFORM_ENDPOINT` (session_list와 공유)
 - 어노테이션: `readOnlyHint=false`, `destructiveHint=true`, `idempotentHint=false`,
   `openWorldHint=true`
   (destructive=true: 주입된 입력이 세션 안에서 임의의 명령·프롬프트로 실행된다.
-  idempotent=false: 같은 payload 재전송은 같은 동작을 한 번 더 실행한다)
+  idempotent=false: `turnKey` 없는 같은 payload 재전송은 같은 동작을 한 번 더 실행한다)
 
 > **구현 상태(2026-09-04)**: 도구 계층은 구현됐다 — `internal/sessionplatform`의
 > `WriteSession`(제어면 `POST /api/v1/sessions/{id}/write` 클라이언트)과 `internal/mcp`의
@@ -34,7 +35,9 @@ session-platform 세션의 워크로드에 입력을 주입하는 도구.
 ### AC1: 워크로드 입력 주입
 - **설명**: `payload`가 대상 세션의 워크로드에 전달된다. `shell`은 PTY stdin으로 주입되어
   실행되고, `claude-code`는 프롬프트 1회 실행이 큐에 적재된다. 호출은 실행 완료를 기다리지
-  않고 반환하며, 산출물은 `session_read`의 누적 출력으로 관측된다.
+  않고 반환하며, 산출물은 `session_read`의 누적 출력으로 관측된다. `turnKey`를 주면 그대로 제어면에
+  싣고, 같은 키를 다시 썼을 때 턴을 하나만 만드는 일은 세션이 한다(session-platform
+  `docs/test/state-api.md` AC-C3). 형식에 맞지 않는 키는 제어면에 보내기 전에 `-32602`로 거부한다.
 - **달성 가치**: V5
 - **검증 방법**: shell 세션에 명령을 write한 뒤 read로 그 명령의 출력이 누적 출력에
   나타남을 확인한다. claude-code 세션에 프롬프트를 write하면 즉시 반환되고, 이후 read에서

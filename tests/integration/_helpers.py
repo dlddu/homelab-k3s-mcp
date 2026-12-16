@@ -60,6 +60,8 @@ EXPECTED_TOOLS = {
     "opensearch_search",
     "opensearch_document_put",
     "opensearch_document_delete",
+    "db_query",
+    "db_exec",
     "session_create",
     "session_list",
     "session_read",
@@ -68,9 +70,12 @@ EXPECTED_TOOLS = {
     "session_recover",
     "session_archive",
     "session_restore",
+    "session_github_credentials_install",
     "session_tool_approvals",
     "session_tool_approval_decide",
     "pocket_aide_notification_send",
+    "pocket_aide_chat_presence_get",
+    "pocket_aide_chat_diagnostics_get",
     "drop_token_issue",
 }
 

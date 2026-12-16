@@ -111,9 +111,12 @@ func TestToolsListIncludesAllTools(t *testing.T) {
 		"github_commit_status_request",
 		"aws_config_get", "grafana_token",
 		"opensearch_search", "opensearch_document_put", "opensearch_document_delete",
+		"db_query", "db_exec",
 		"session_create", "session_list", "session_read", "session_write",
 		"session_tool_approvals", "session_tool_approval_decide", "session_delete",
-		"session_recover", "session_archive", "session_restore", "pocket_aide_notification_send", "drop_token_issue",
+		"session_recover", "session_archive", "session_restore", "session_github_credentials_install",
+		"pocket_aide_notification_send", "pocket_aide_chat_presence_get",
+		"pocket_aide_chat_diagnostics_get", "drop_token_issue",
 	}
 	if len(tools) != len(want) {
 		t.Fatalf("len(tools) = %d, want %d", len(tools), len(want))
@@ -1639,6 +1642,9 @@ func TestSessionWriteRejectsBadArguments(t *testing.T) {
 		{name: "object payload", args: map[string]any{"id": "s-1", "payload": map[string]any{}}, want: "payload must be a string"},
 		// Anything but a bool is a mistake, not an ask the turn runs without.
 		{name: "string tool approvals", args: map[string]any{"id": "s-1", "payload": "x", "toolApprovals": "true"}, want: "toolApprovals must be a boolean"},
+		{name: "turn key with a space", args: map[string]any{"id": "s-1", "payload": "x", "turnKey": "turn 754"}, want: "turnKey must be 1..128"},
+		{name: "empty turn key", args: map[string]any{"id": "s-1", "payload": "x", "turnKey": ""}, want: "turnKey must be 1..128"},
+		{name: "numeric turn key", args: map[string]any{"id": "s-1", "payload": "x", "turnKey": 754}, want: "turnKey must be 1..128"},
 		{name: "numeric tool approvals", args: map[string]any{"id": "s-1", "payload": "x", "toolApprovals": 1}, want: "toolApprovals must be a boolean"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -282,7 +282,7 @@ func newReadStub(t *testing.T, output string) (*Client, *readStub) {
 func TestReadFullThenIncremental(t *testing.T) {
 	c, st := newReadStub(t, "hello\n")
 
-	full, err := c.ReadSession(context.Background(), "s-1", 0)
+	full, err := c.ReadSession(context.Background(), "s-1", ReadRequest{})
 	if err != nil {
 		t.Fatalf("ReadSession(0): %v", err)
 	}
@@ -293,7 +293,7 @@ func TestReadFullThenIncremental(t *testing.T) {
 		t.Fatalf("nextOffset = %d, want 6", full.NextOffset)
 	}
 
-	empty, err := c.ReadSession(context.Background(), "s-1", full.NextOffset)
+	empty, err := c.ReadSession(context.Background(), "s-1", ReadRequest{Offset: full.NextOffset})
 	if err != nil {
 		t.Fatalf("ReadSession(nextOffset): %v", err)
 	}
@@ -305,7 +305,7 @@ func TestReadFullThenIncremental(t *testing.T) {
 	}
 
 	st.output = append(st.output, []byte("world\n")...)
-	incr, err := c.ReadSession(context.Background(), "s-1", full.NextOffset)
+	incr, err := c.ReadSession(context.Background(), "s-1", ReadRequest{Offset: full.NextOffset})
 	if err != nil {
 		t.Fatalf("ReadSession after new output: %v", err)
 	}
@@ -320,12 +320,12 @@ func TestReadFullThenIncremental(t *testing.T) {
 func TestReadIsNonDestructive(t *testing.T) {
 	c, _ := newReadStub(t, "line one\nline two\n")
 
-	first, err := c.ReadSession(context.Background(), "s-1", 0)
+	first, err := c.ReadSession(context.Background(), "s-1", ReadRequest{})
 	if err != nil {
 		t.Fatalf("ReadSession: %v", err)
 	}
 	for i := 0; i < 3; i++ {
-		again, err := c.ReadSession(context.Background(), "s-1", 0)
+		again, err := c.ReadSession(context.Background(), "s-1", ReadRequest{})
 		if err != nil {
 			t.Fatalf("ReadSession #%d: %v", i+2, err)
 		}
@@ -343,7 +343,7 @@ func TestReadIsNonDestructive(t *testing.T) {
 func TestReadRejectsNegativeOffset(t *testing.T) {
 	c, st := newReadStub(t, "hello\n")
 
-	_, err := c.ReadSession(context.Background(), "s-1", -1)
+	_, err := c.ReadSession(context.Background(), "s-1", ReadRequest{Offset: -1})
 	if err == nil {
 		t.Fatalf("ReadSession(-1) succeeded, want an invalid argument error")
 	}
@@ -358,7 +358,7 @@ func TestReadRejectsNegativeOffset(t *testing.T) {
 		t.Fatalf("requests = %+v, want none: a rejected cursor must not reach the control plane", st.seen)
 	}
 
-	if _, err := c.ReadSession(context.Background(), "", 0); err == nil {
+	if _, err := c.ReadSession(context.Background(), "", ReadRequest{}); err == nil {
 		t.Fatalf("ReadSession with an empty id succeeded")
 	}
 	if len(st.seen) != 0 {
@@ -369,7 +369,7 @@ func TestReadRejectsNegativeOffset(t *testing.T) {
 func TestReadNotFound(t *testing.T) {
 	c, st := newReadStub(t, "hello\n")
 
-	_, err := c.ReadSession(context.Background(), "s-missing", 0)
+	_, err := c.ReadSession(context.Background(), "s-missing", ReadRequest{})
 	if err == nil {
 		t.Fatalf("ReadSession on an unknown id succeeded, want a not found error")
 	}
@@ -382,7 +382,7 @@ func TestReadNotFound(t *testing.T) {
 		t.Fatalf("error = %q, want the control plane's reason carried through", err.Error())
 	}
 
-	_, invalidErr := c.ReadSession(context.Background(), "s-1", -1)
+	_, invalidErr := c.ReadSession(context.Background(), "s-1", ReadRequest{Offset: -1})
 	if invalidErr.Error() == err.Error() {
 		t.Fatalf("a bad cursor and a missing session produced the same error %q", err.Error())
 	}
@@ -408,7 +408,7 @@ func TestReadDisclosesStateBranch(t *testing.T) {
 			sess.State = tc.start
 			st.sessions["s-1"] = sess
 
-			got, err := c.ReadSession(context.Background(), "s-1", 0)
+			got, err := c.ReadSession(context.Background(), "s-1", ReadRequest{})
 			if err != nil {
 				t.Fatalf("ReadSession: %v", err)
 			}
@@ -433,7 +433,7 @@ func TestReadSurfacesControlPlaneError(t *testing.T) {
 	defer srv.Close()
 
 	c := &Client{endpoint: srv.URL, userAgent: "homelab-k3s-mcp/test", http: srv.Client()}
-	_, err := c.ReadSession(context.Background(), "s-1", 0)
+	_, err := c.ReadSession(context.Background(), "s-1", ReadRequest{})
 	var e *Error
 	if !errors.As(err, &e) || e.kind != kindAPI {
 		t.Fatalf("error = %v, want a kindAPI *Error", err)
@@ -443,7 +443,7 @@ func TestReadSurfacesControlPlaneError(t *testing.T) {
 func TestReadUsesThePerSessionEndpoint(t *testing.T) {
 	c, st := newReadStub(t, "hello\n")
 
-	if _, err := c.ReadSession(context.Background(), "s-1", 0); err != nil {
+	if _, err := c.ReadSession(context.Background(), "s-1", ReadRequest{}); err != nil {
 		t.Fatalf("ReadSession: %v", err)
 	}
 	if len(st.seen) != 1 {
@@ -455,7 +455,7 @@ func TestReadUsesThePerSessionEndpoint(t *testing.T) {
 }
 
 func TestUnavailableRefusesRead(t *testing.T) {
-	result, err := NewUnavailable("").ReadSession(context.Background(), "s-1", 0)
+	result, err := NewUnavailable("").ReadSession(context.Background(), "s-1", ReadRequest{})
 	if result != nil {
 		t.Fatalf("result = %+v, want nil", result)
 	}
@@ -571,7 +571,7 @@ func newWriteStub(t *testing.T, output string) (*Client, *writeStub) {
 func TestWriteThenReadRecoversOutput(t *testing.T) {
 	c, st := newWriteStub(t, "banner\n")
 
-	before, err := c.ReadSession(context.Background(), "s-1", 0)
+	before, err := c.ReadSession(context.Background(), "s-1", ReadRequest{})
 	if err != nil {
 		t.Fatalf("ReadSession before write: %v", err)
 	}
@@ -593,7 +593,7 @@ func TestWriteThenReadRecoversOutput(t *testing.T) {
 		t.Fatalf("payloads = %q, want exactly %q delivered verbatim", st.payloads, payload)
 	}
 
-	after, err := c.ReadSession(context.Background(), "s-1", before.NextOffset)
+	after, err := c.ReadSession(context.Background(), "s-1", ReadRequest{Offset: before.NextOffset})
 	if err != nil {
 		t.Fatalf("ReadSession after write: %v", err)
 	}
@@ -684,7 +684,7 @@ func TestWriteMapsControlPlaneRefusals(t *testing.T) {
 				t.Fatalf("error = %q, want a permanent refusal to say so", err.Error())
 			}
 
-			back, readErr := c.ReadSession(context.Background(), "s-1", 0)
+			back, readErr := c.ReadSession(context.Background(), "s-1", ReadRequest{})
 			if readErr != nil {
 				t.Fatalf("ReadSession after a refused write: %v", readErr)
 			}
@@ -853,6 +853,7 @@ func lifecycleStub(t *testing.T, status int, body string, delay time.Duration) (
 		create:    srv.Client(),
 		archive:   srv.Client(),
 		restore:   srv.Client(),
+		github:    srv.Client(),
 	}, &seen
 }
 
@@ -1337,5 +1338,61 @@ func TestRestoreAndRecoverSendMemoryMultiplier(t *testing.T) {
 				t.Fatalf("%s body = %q, want %q", r.path, r.body, tc.want)
 			}
 		}
+	}
+}
+
+func TestInstallGitHubCredentialsPostsTheArgumentsAndReadsTheMetadata(t *testing.T) {
+	result := `{"session":` + createdShell + `,"path":"active","expiresAt":"2026-12-09T15:00:00Z",
+  "repositorySelection":"selected","permissions":"contents=write","files":["~/.git-credentials"]}`
+	c, seen := lifecycleStub(t, http.StatusOK, result, 0)
+
+	got, err := c.InstallGitHubCredentials(context.Background(), "s-9", GitHubCredentialsRequest{
+		Repositories: []string{"session-platform"}, Permissions: map[string]string{"contents": "write"},
+	})
+	if err != nil {
+		t.Fatalf("InstallGitHubCredentials: %v", err)
+	}
+	if got.Session.ID != "s-9" || got.Path != "active" || got.ExpiresAt != "2026-12-09T15:00:00Z" ||
+		got.Permissions != "contents=write" || len(got.Files) != 1 {
+		t.Fatalf("result = %+v", got)
+	}
+	want := lifecycleRequest{method: http.MethodPost, path: sessionsPath + "/s-9/github-credentials",
+		body: `{"repositories":["session-platform"],"permissions":{"contents":"write"}}`}
+	if len(*seen) != 1 || (*seen)[0] != want {
+		t.Fatalf("requests = %+v, want [%+v]", *seen, want)
+	}
+
+	c, seen = lifecycleStub(t, http.StatusOK, result, 0)
+	if _, err := c.InstallGitHubCredentials(context.Background(), "s-9", GitHubCredentialsRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if (*seen)[0].body != "{}" {
+		t.Fatalf("empty request body = %q, want {} so the K3s MCP applies its own defaults", (*seen)[0].body)
+	}
+}
+
+func TestInstallGitHubCredentialsRefusalsAreDistinct(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		kind   errKind
+	}{
+		{http.StatusNotFound, kindNotFound},
+		{http.StatusBadRequest, kindInvalidArgument},
+		{http.StatusUnprocessableEntity, kindInvalidArgument},
+		{http.StatusConflict, kindConflict},
+		// The target session's sidecar, not this server, is what is missing.
+		{http.StatusServiceUnavailable, kindAPI},
+		{http.StatusBadGateway, kindAPI},
+	} {
+		c, _ := lifecycleStub(t, tc.status, `{"error":"refused"}`, 0)
+		_, err := c.InstallGitHubCredentials(context.Background(), "s-9", GitHubCredentialsRequest{})
+		var got *Error
+		if !errors.As(err, &got) || got.kind != tc.kind {
+			t.Errorf("status %d: err = %v, want kind %v", tc.status, err, tc.kind)
+		}
+	}
+	c, seen := lifecycleStub(t, http.StatusOK, "{}", 0)
+	if _, err := c.InstallGitHubCredentials(context.Background(), "", GitHubCredentialsRequest{}); err == nil || len(*seen) != 0 {
+		t.Fatalf("empty id: err = %v, requests = %v", err, *seen)
 	}
 }

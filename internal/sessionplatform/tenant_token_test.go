@@ -69,7 +69,7 @@ func TestTenantTokenIsSentOnEveryControlPlaneCall(t *testing.T) {
 	_, _ = c.ListSessions(ctx)
 	_, _ = c.CreateSession(ctx, CreateRequest{Name: "n", WorkloadType: "codex-chat"})
 	_ = c.DeleteSession(ctx, "id")
-	_, _ = c.ReadSession(ctx, "id", 0)
+	_, _ = c.ReadSession(ctx, "id", ReadRequest{})
 	_, _ = c.WriteSession(ctx, "id", "x", WriteOptions{})
 	// The lifecycle calls go out on their own http.Client (archive and restore
 	// carry longer budgets), so "every call" has to name them too.

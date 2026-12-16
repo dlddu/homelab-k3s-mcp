@@ -36,6 +36,10 @@ const (
 	// then downloads and applies the archive. The control plane runs it on to
 	// its own 15-minute backstop even after this client gives up.
 	restoreTimeout = 10 * time.Minute
+	// A GitHub credentials install asks the session pod's K3s MCP sidecar for
+	// one token and writes a few files. It stays under the public edge's 30s
+	// idle timeout, which session_github_credentials_install answers within.
+	githubCredentialsTimeout = 25 * time.Second
 )
 
 func sessionPath(id string) string { return sessionsPath + "/" + url.PathEscape(id) }
@@ -49,6 +53,10 @@ func recoverPath(id string) string { return sessionsPath + "/" + url.PathEscape(
 func snapshotPath(id string) string { return sessionsPath + "/" + url.PathEscape(id) + "/snapshot" }
 
 func switchPath(id string) string { return sessionsPath + "/" + url.PathEscape(id) + "/switch" }
+
+func githubCredentialsPath(id string) string {
+	return sessionsPath + "/" + url.PathEscape(id) + "/github-credentials"
+}
 
 type errKind int
 
@@ -140,15 +148,36 @@ type Session struct {
 	LastAccess       string `json:"lastAccess"`
 }
 
+// ReadRequest carries the absolute cursor and, for a targeted turn read, the
+// opaque ticket returned by the worker's write or the key that write carried.
+type ReadRequest struct {
+	Offset  int64  `json:"offset"`
+	Ticket  string `json:"ticket,omitempty"`
+	TurnKey string `json:"turnKey,omitempty"`
+}
+
+type TicketTurn struct {
+	TurnKey     string `json:"turn_key,omitempty"`
+	Ticket      string `json:"ticket,omitempty"`
+	Epoch       string `json:"epoch,omitempty"`
+	Seq         int    `json:"seq,omitempty"`
+	State       string `json:"state,omitempty"`
+	Status      string `json:"status,omitempty"`
+	EndedAt     string `json:"ended_at,omitempty"`
+	FinalAnswer string `json:"final_answer,omitempty"`
+}
+
 // ReadResult is one read of a session's accumulated output. Path names the
 // state branch the control plane took to serve the read ("active",
 // "idle->active->read" or "snapshot->restore->read"), and Session is the
 // session as it stands *after* the read.
 type ReadResult struct {
-	Session    Session `json:"session"`
-	Path       string  `json:"path"`
-	Payload    string  `json:"payload"`
-	NextOffset int64   `json:"nextOffset"`
+	Turn       *TicketTurn  `json:"turn,omitempty"`
+	Turns      []TicketTurn `json:"turns,omitempty"`
+	Session    Session      `json:"session"`
+	Path       string       `json:"path"`
+	Payload    string       `json:"payload"`
+	NextOffset int64        `json:"nextOffset"`
 }
 
 // WriteResult is one accepted write. Unlike ReadResult it carries no output:
@@ -160,8 +189,12 @@ type ReadResult struct {
 // "snapshot->restore->write") and Session is the session as it stands
 // afterwards.
 type WriteResult struct {
-	Session Session `json:"session"`
-	Path    string  `json:"path"`
+	Ticket      string  `json:"ticket,omitempty"`
+	AcceptedSeq *int    `json:"accepted_seq,omitempty"`
+	TurnKey     string  `json:"turn_key,omitempty"`
+	Replayed    bool    `json:"replayed,omitempty"`
+	Session     Session `json:"session"`
+	Path        string  `json:"path"`
 }
 
 // WriteOptions are a write's optional choices beside its payload.
@@ -173,6 +206,8 @@ type WriteOptions struct {
 	// control plane judges the session's type and refuses the ask on any other
 	// workload without writing anything.
 	ToolApprovals bool
+	// TurnKey names the turn so that a resend finds it (session-platform AC-C3).
+	TurnKey string
 }
 
 type CreateRequest struct {
@@ -204,12 +239,34 @@ type Service interface {
 	RestoreSession(ctx context.Context, id string, opts RestoreOptions) (*Session, error)
 	GetSession(ctx context.Context, id string) (*Session, error)
 	ListSessions(ctx context.Context) ([]Session, error)
-	ReadSession(ctx context.Context, id string, offset int64) (*ReadResult, error)
+	ReadSession(ctx context.Context, id string, read ReadRequest) (*ReadResult, error)
 	WriteSession(ctx context.Context, id, payload string, opts WriteOptions) (*WriteResult, error)
 	// ToolApprovals is a passive read like ListSessions; DecideToolApproval is
 	// an access like WriteSession (tool_approvals.go).
 	ToolApprovals(ctx context.Context, id string) (*ToolApprovalPage, error)
 	DecideToolApproval(ctx context.Context, id, approvalID string, decision ToolApprovalDecision) error
+	// InstallGitHubCredentials has a claude-code or codex-task session's own
+	// pod issue a GitHub token and install it for its git and gh
+	// (session-platform AC-E10).
+	InstallGitHubCredentials(ctx context.Context, id string, req GitHubCredentialsRequest) (*GitHubCredentialsResult, error)
+}
+
+// GitHubCredentialsRequest is what the session's pod asks its K3s MCP
+// sidecar's github_app_installation_token for, passed on as given.
+type GitHubCredentialsRequest struct {
+	Repositories []string          `json:"repositories,omitempty"`
+	Permissions  map[string]string `json:"permissions,omitempty"`
+}
+
+// GitHubCredentialsResult is what the control plane reports for an install:
+// the issued token's metadata and the files written, never the token.
+type GitHubCredentialsResult struct {
+	Session             Session  `json:"session"`
+	Path                string   `json:"path"`
+	ExpiresAt           string   `json:"expiresAt"`
+	RepositorySelection string   `json:"repositorySelection"`
+	Permissions         string   `json:"permissions"`
+	Files               []string `json:"files"`
 }
 
 // Unavailable is a Service that fails every call with the same reason.
@@ -255,13 +312,18 @@ func (u *Unavailable) GetSession(context.Context, string) (*Session, error) {
 	return nil, unavailable(u.reason)
 }
 
+// InstallGitHubCredentials always fails with the configured reason.
+func (u *Unavailable) InstallGitHubCredentials(context.Context, string, GitHubCredentialsRequest) (*GitHubCredentialsResult, error) {
+	return nil, unavailable(u.reason)
+}
+
 // ListSessions always fails with the configured reason.
 func (u *Unavailable) ListSessions(context.Context) ([]Session, error) {
 	return nil, unavailable(u.reason)
 }
 
 // ReadSession always fails with the configured reason.
-func (u *Unavailable) ReadSession(context.Context, string, int64) (*ReadResult, error) {
+func (u *Unavailable) ReadSession(context.Context, string, ReadRequest) (*ReadResult, error) {
 	return nil, unavailable(u.reason)
 }
 
@@ -287,6 +349,7 @@ type Client struct {
 	create    *http.Client
 	archive   *http.Client
 	restore   *http.Client
+	github    *http.Client
 }
 
 // FromEnv builds a Client from SESSION_PLATFORM_ENDPOINT, the control plane's
@@ -318,6 +381,7 @@ func FromEnv() (*Client, error) {
 		create:    &http.Client{Timeout: createTimeout},
 		archive:   &http.Client{Timeout: archiveTimeout},
 		restore:   &http.Client{Timeout: restoreTimeout},
+		github:    &http.Client{Timeout: githubCredentialsTimeout},
 	}, nil
 }
 
@@ -459,6 +523,54 @@ func (c *Client) RecoverSession(ctx context.Context, id string, opts RestoreOpti
 		return nil, apiError(fmt.Sprintf("parse recovered session: %v", err))
 	}
 	return &recovered, nil
+}
+
+// InstallGitHubCredentials asks the control plane to have the session's own
+// pod issue a GitHub token through its K3s MCP sidecar and write it into the
+// session's git and gh files (session-platform AC-E10). The token stays in
+// that pod; the answer is its metadata.
+func (c *Client) InstallGitHubCredentials(ctx context.Context, id string, in GitHubCredentialsRequest) (*GitHubCredentialsResult, error) {
+	if id == "" {
+		return nil, invalidArgument("session id is required")
+	}
+	endpoint := c.endpoint + githubCredentialsPath(id)
+	body, err := json.Marshal(in)
+	if err != nil {
+		return nil, apiError(fmt.Sprintf("build request: %v", err))
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, apiError(fmt.Sprintf("build request: %v", err))
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.send(c.github, req)
+	if err != nil {
+		return nil, sendError("post", endpoint, err)
+	}
+	defer resp.Body.Close()
+
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	message := controlPlaneMessage(respBody, resp.Status)
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, notFound(fmt.Sprintf("session %q: %s", id, message))
+	case resp.StatusCode == http.StatusBadRequest, resp.StatusCode == http.StatusUnprocessableEntity:
+		return nil, invalidArgument(message)
+	case resp.StatusCode == http.StatusConflict:
+		return nil, conflict(fmt.Sprintf("session %q: %s", id, message))
+	case resp.StatusCode < 200 || resp.StatusCode >= 300:
+		// 502 (the K3s MCP issued nothing) and 503 (the session's sidecar
+		// holds no K3s MCP token) are about that session, not about this
+		// server's configuration, so they are not the unavailable kind.
+		return nil, apiError(fmt.Sprintf("%s returned %s: %s", endpoint, resp.Status, message))
+	}
+
+	var parsed GitHubCredentialsResult
+	if err := json.Unmarshal(respBody, &parsed); err != nil {
+		return nil, apiError(fmt.Sprintf("parse GitHub credentials result: %v", err))
+	}
+	return &parsed, nil
 }
 
 // ArchiveSession freezes a session now instead of waiting for the 60-minute
@@ -613,18 +725,16 @@ func (c *Client) ListSessions(ctx context.Context) ([]Session, error) {
 
 // ReadSession returns the output this session accumulated after offset, plus
 // the cursor to pass on the next call.
-func (c *Client) ReadSession(ctx context.Context, id string, offset int64) (*ReadResult, error) {
+func (c *Client) ReadSession(ctx context.Context, id string, read ReadRequest) (*ReadResult, error) {
 	if id == "" {
 		return nil, invalidArgument("session id is required")
 	}
-	if offset < 0 {
-		return nil, invalidArgument(fmt.Sprintf("offset must be >= 0, got %d", offset))
+	if read.Offset < 0 {
+		return nil, invalidArgument(fmt.Sprintf("offset must be >= 0, got %d", read.Offset))
 	}
 
 	endpoint := c.endpoint + readPath(id)
-	body, err := json.Marshal(struct {
-		Offset int64 `json:"offset"`
-	}{Offset: offset})
+	body, err := json.Marshal(read)
 	if err != nil {
 		return nil, apiError(fmt.Sprintf("build request: %v", err))
 	}
@@ -669,7 +779,8 @@ func (c *Client) WriteSession(ctx context.Context, id, payload string, opts Writ
 	body, err := json.Marshal(struct {
 		Payload       string `json:"payload"`
 		ToolApprovals bool   `json:"toolApprovals,omitempty"`
-	}{Payload: payload, ToolApprovals: opts.ToolApprovals})
+		TurnKey       string `json:"turnKey,omitempty"`
+	}{Payload: payload, ToolApprovals: opts.ToolApprovals, TurnKey: opts.TurnKey})
 	if err != nil {
 		return nil, apiError(fmt.Sprintf("build request: %v", err))
 	}
