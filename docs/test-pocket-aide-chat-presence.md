@@ -8,7 +8,9 @@
 - AC5: 미설정 시 graceful 거부 (PRD: pocket_aide_chat_presence_get)
 
 > **자동화 상태**: 도구 계층은 구현·검증됐다 — 아래 "자동화" 필드의 Go 단위는 실재하는 테스트
-> 이름이다. 통합 e2e 는 **다섯 시나리오 모두 `(미작성)`** 이고, 그 이유는 픽스처 핀이다:
+> 이름이다. 통합 e2e 는 **시나리오 5만** 작성됐다(나머지 네 개는 `(미작성)`) — 시나리오 5는 상대
+> PocketAide 의 조회 경로가 필요 없어서(미설정 배포는 PocketAide 클라이언트를 아예 만들지 않는다)
+> 픽스처 핀과 무관하게 닫혔다. 네 개(1~4)가 남은 이유는 픽스처 핀이다:
 > `POCKET_AIDE_SHA` 가 가리키는 판에 `GET /api/external/chat-presence` 가 아직 없어 실물 상대가
 > 404 만 답한다(그 경로는 dlddu/pocket-aide PRD-12 AC22 와 같은 변경으로 들어간다). 핀이 그 경로를
 > 담은 판으로 올라가면 시나리오 1·3·4 가 통합으로 닫히고, 시나리오 2 의 `last_seen_at: null` 은
@@ -81,6 +83,6 @@
 - **검증 AC**: AC5
 - **자동화**: Go 단위 `internal/server/pocket_aide_chat_presence_test.go`
   (`TestPocketAideChatPresenceGetSurfacesRefusals` 의 미설정 구간) +
-  `internal/pocketaide/chatpresence_test.go` (`TestUnavailableChatPresenceRefusesWithTheReason`).
-  통합 e2e `(미작성)`
+  `internal/pocketaide/chatpresence_test.go` (`TestUnavailableChatPresenceRefusesWithTheReason`) +
+  통합 e2e `tests/integration/pocket_aide_chat_presence_sc5.py`
 - **구현 상태**: 구현됨
