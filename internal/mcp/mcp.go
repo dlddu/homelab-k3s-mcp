@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -885,6 +886,20 @@ func sessionFields(s sessionplatform.Session) map[string]any {
 	return fields
 }
 
+var turnKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+func turnKeyArgument(obj map[string]any) (string, *rpcErr) {
+	value, present := obj["turnKey"]
+	if !present || value == nil {
+		return "", nil
+	}
+	key, ok := value.(string)
+	if !ok || !turnKeyPattern.MatchString(key) {
+		return "", errf(-32602, "turnKey must be 1..128 letters, digits, _ or -")
+	}
+	return key, nil
+}
+
 func (h *Handler) sessionRead(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
 	obj, ok := decodeObject(raw)
 	if !ok {
@@ -915,6 +930,14 @@ func (h *Handler) sessionRead(ctx context.Context, raw json.RawMessage) (any, *r
 		}
 		read.Ticket = ticket
 	}
+	turnKey, refused := turnKeyArgument(obj)
+	if refused != nil {
+		return nil, refused
+	}
+	if turnKey != "" && read.Ticket != "" {
+		return nil, errf(-32602, "name the turn by ticket or by turnKey, not both")
+	}
+	read.TurnKey = turnKey
 	if refusal := h.refuseSnapshot(ctx, *id, "read"); refusal != nil {
 		return refusal, nil
 	}
@@ -969,6 +992,11 @@ func (h *Handler) sessionWrite(ctx context.Context, raw json.RawMessage) (any, *
 		}
 		opts.ToolApprovals = ask
 	}
+	turnKey, refused := turnKeyArgument(obj)
+	if refused != nil {
+		return nil, refused
+	}
+	opts.TurnKey = turnKey
 
 	if refusal := h.refuseSnapshot(ctx, *id, "write"); refusal != nil {
 		return refusal, nil
@@ -985,6 +1013,12 @@ func (h *Handler) sessionWrite(ctx context.Context, raw json.RawMessage) (any, *
 	}
 	if result.AcceptedSeq != nil {
 		fields["accepted_seq"] = *result.AcceptedSeq
+	}
+	if result.TurnKey != "" {
+		fields["turn_key"] = result.TurnKey
+	}
+	if result.Replayed {
+		fields["replayed"] = true
 	}
 	return successResult(fields), nil
 }
