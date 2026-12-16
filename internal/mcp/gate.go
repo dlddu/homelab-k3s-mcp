@@ -191,6 +191,13 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).githubAppInstallationToken,
 	},
+	"github_publish": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "pushes an approved ref or opens a pull request on GitHub with a token it mints and revokes itself; reaches GitHub, never the apiserver",
+		}},
+		handle: (*Handler).githubPublish,
+	},
 	"github_commit_status_request": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,

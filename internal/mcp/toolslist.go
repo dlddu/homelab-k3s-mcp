@@ -718,6 +718,58 @@ const toolsListJSON = `{
       }
     },
     {
+      "name": "github_publish",
+      "description": "Publish an approved change to GitHub without ever holding a credential: push one ref at one commit, or open the pull request for a ref that is already there. The token is minted for that single repository with the narrowest permission the operation needs, used inside the server, and revoked — it is in no argument, no result and no log, which is what makes this usable from a session whose tool results are model context. For 'push_ref' send the commits as 'bundle_base64', a git bundle of base..head and nothing else (git bundle create b.bundle <base>..<head>); the server fetches the approved base from that same repository, verifies the bundle against it, and refuses unless the bundle's single ref is exactly the approved head and the base is its ancestor. 'base' and 'head' must be full 40-character SHAs: a branch name or short SHA would let the ref land on whatever that resolves to later. The remote is derived from 'repository' and cannot be supplied; the remote's default branch cannot be a target; the push neither force-updates nor deletes. For 'create_pull_request' the remote branch must already be at 'head', and an open pull request for the same base and head is reported rather than duplicated. Repository and permissions are subject to the same caps as github_app_installation_token.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository as owner/name, e.g. \"dlddu/pocket-aide\"."
+          },
+          "operation": {
+            "type": "string",
+            "enum": ["push_ref", "create_pull_request"],
+            "description": "push_ref creates or fast-forwards one remote ref at 'head'. create_pull_request opens the pull request for a ref already on the remote."
+          },
+          "remote_ref": {
+            "type": "string",
+            "description": "push_ref: the ref to create, as refs/heads/<name>. The remote's default branch is refused."
+          },
+          "base": {
+            "type": "string",
+            "description": "push_ref: full 40-character SHA the bundle is built on. Must be a commit of this repository and an ancestor of head."
+          },
+          "head": {
+            "type": "string",
+            "description": "Full 40-character SHA to publish. Required for both operations: for create_pull_request the remote branch must already be at exactly this commit."
+          },
+          "bundle_base64": {
+            "type": "string",
+            "description": "push_ref: base64 of a git bundle carrying base..head and exactly one ref. Capped at 8 MiB decoded."
+          },
+          "pull_base": {
+            "type": "string",
+            "description": "create_pull_request: the branch to merge into, e.g. \"main\"."
+          },
+          "pull_head": {
+            "type": "string",
+            "description": "create_pull_request: the branch to merge from, which must be at 'head' on the remote."
+          },
+          "title": {
+            "type": "string",
+            "description": "create_pull_request: the pull request title."
+          },
+          "body": {
+            "type": "string",
+            "description": "create_pull_request: the pull request body."
+          }
+        },
+        "required": ["repository", "operation"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "github_commit_status_request",
       "description": "Ask the owner to approve one GitHub commit status, and return at once. The request — repository, sha, state, context, description, target_url — is stored in PocketAide (dlddu/pocket-aide) for the person who registered this server as a caller there; they get a push notification and approve or reject it in the PocketAide app. Only when they approve does PocketAide write the status to GitHub, with its own GitHub App. This tool never writes to GitHub and returns no credential: a successful result means the approval was requested, not that the status exists. Watch the commit's statuses (or the pull request's checks) to learn the outcome, and carry on once the status appears; a rejected request writes nothing. Only contexts starting with one of the prefixes in GITHUB_COMMIT_STATUS_CONTEXT_PREFIXES may be requested, and a deployment without that setting refuses every call. Uses the same PocketAide address and service account token as the approval gate (APPROVAL_GATE_URL).",
       "inputSchema": {

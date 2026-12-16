@@ -18,6 +18,7 @@ import (
 	"github.com/dlddu/homelab-k3s-mcp/internal/drop"
 	"github.com/dlddu/homelab-k3s-mcp/internal/eventlog"
 	"github.com/dlddu/homelab-k3s-mcp/internal/github"
+	"github.com/dlddu/homelab-k3s-mcp/internal/githubpublish"
 	"github.com/dlddu/homelab-k3s-mcp/internal/grafana"
 	"github.com/dlddu/homelab-k3s-mcp/internal/k8s"
 	"github.com/dlddu/homelab-k3s-mcp/internal/mcp"
@@ -97,7 +98,8 @@ func main() {
 	app := server.App(authCfg, k8sSvc, ghSvc, awsSvc, grafanaSvc, osSvc, sessionSvc,
 		mcp.WithGate(gate, gatedKinds), mcp.WithGateReader(gateReader),
 		mcp.WithGateCollectionReader(gateCollectionReader), mcp.WithEventSink(sink),
-		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc), mcp.WithSQL(osSvc))
+		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc), mcp.WithSQL(osSvc),
+		mcp.WithPublisher(buildPublisher(ghSvc)))
 	srv := &http.Server{
 		Addr:    addr,
 		Handler: telemetry.Handler(app, "/healthz", "/readyz"),
@@ -334,4 +336,31 @@ func buildGrafanaService() grafana.Service {
 	}
 	slog.Info("grafana cloud integration loaded")
 	return client
+}
+
+// buildPublisher wires the approved-publish broker (AC: github_publish).
+//
+// The issuer is the one the installation-token tool already uses, and the
+// authorizer is the caps that already bound that tool — so there is a single
+// source of truth for "which repository may this caller write to", rather than
+// a second notion of ownership that could drift from the first.
+//
+// A deployment without a GitHub App gets a broker that refuses, which is the
+// same answer the token tool gives.
+func buildPublisher(ghSvc github.Service) *githubpublish.Broker {
+	broker, err := githubpublish.New(
+		mcp.IssuerFromService(ghSvc),
+		mcp.CapsAuthorizer{},
+		// GitHub's revocation endpoint is fixed; nothing configurable
+		// chooses where a credential is sent to be destroyed.
+		githubpublish.WithRevoker(githubpublish.NewTokenRevoker("", nil)),
+		githubpublish.WithRunDir(os.TempDir()),
+	)
+	if err != nil {
+		// New only fails on a nil issuer or authorizer, both of which are
+		// constructed above: this would be a programming error, not a
+		// deployment one.
+		panic(err)
+	}
+	return broker
 }
