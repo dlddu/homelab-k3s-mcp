@@ -1642,6 +1642,9 @@ func TestSessionWriteRejectsBadArguments(t *testing.T) {
 		{name: "object payload", args: map[string]any{"id": "s-1", "payload": map[string]any{}}, want: "payload must be a string"},
 		// Anything but a bool is a mistake, not an ask the turn runs without.
 		{name: "string tool approvals", args: map[string]any{"id": "s-1", "payload": "x", "toolApprovals": "true"}, want: "toolApprovals must be a boolean"},
+		{name: "turn key with a space", args: map[string]any{"id": "s-1", "payload": "x", "turnKey": "turn 754"}, want: "turnKey must be 1..128"},
+		{name: "empty turn key", args: map[string]any{"id": "s-1", "payload": "x", "turnKey": ""}, want: "turnKey must be 1..128"},
+		{name: "numeric turn key", args: map[string]any{"id": "s-1", "payload": "x", "turnKey": 754}, want: "turnKey must be 1..128"},
 		{name: "numeric tool approvals", args: map[string]any{"id": "s-1", "payload": "x", "toolApprovals": 1}, want: "toolApprovals must be a boolean"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

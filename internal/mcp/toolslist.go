@@ -1030,6 +1030,11 @@ const toolsListJSON = `{
             "minLength": 1,
             "description": "Optional opaque ticket from session_write for this session. Request the corresponding turn alongside the output page."
           },
+          "turnKey": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "description": "Optional: the turnKey a session_write carried. 'turn' then answers for that write — also after the session's pod was replaced, where a ticket answers 'unknown_run'. Its state is 'queued', 'running', 'done' (with status, ended_at and, when it ended ok, final_answer), 'not_started' (taken but never run; writing the same key again queues it) or 'absent' (this session has no record of the key, which does not prove it never ran). Not together with 'ticket'."
+          },
           "offset": {
             "type": "integer",
             "minimum": 0,
@@ -1064,6 +1069,11 @@ const toolsListJSON = `{
           "toolApprovals": {
             "type": "boolean",
             "description": "Ask for the tool calls of the one 'claude-code' turn this write queues to wait for the session owner's decision. true stops the turn at every call the platform policy allows until it is decided (read them with session_tool_approvals, decide with session_tool_approval_decide); the policy's own denials are unaffected and never put to a person. It applies to this turn only — the next write without it runs the platform's own way. The control plane refuses it on a session of another workload type without activating the session. Null is the same as omitting it, as for the other arguments."
+          },
+          "turnKey": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "description": "Optional name of your own for the turn this write queues, for workload types that run prompts; a shell session refuses it. Writing the same key with the same payload again is safe: the session returns the first write's receipt with 'replayed': true instead of running the prompt twice, also after an error that left the outcome unknown and after its pod was replaced. The same key with a different payload is refused. The response echoes the key as 'turn_key'; without that echo the session runs an older image that does not keep keys, and a resend would run again. Read the result with session_read's 'turnKey'."
           }
         },
         "required": ["id", "payload"],
