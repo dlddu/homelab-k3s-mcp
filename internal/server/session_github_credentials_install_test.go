@@ -28,8 +28,6 @@ func TestToolsListAdvertisesSessionGitHubCredentialsInstall(t *testing.T) {
 	}
 }
 
-// The arguments reach the control plane as given and the answer is the
-// metadata, with no token anywhere in it.
 func TestSessionGitHubCredentialsInstallPassesArgumentsThrough(t *testing.T) {
 	fake := &fakeSessionPlatform{}
 	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), fake)
