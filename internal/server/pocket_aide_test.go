@@ -20,9 +20,30 @@ import (
 type notifyCall struct{ title, body, requester string }
 
 type fakePocketAide struct {
-	calls  []notifyCall
-	result *pocketaide.Result
-	err    error
+	calls         []notifyCall
+	result        *pocketaide.Result
+	err           error
+	requests      []pocketaide.CommitStatusRequest
+	ticket        *pocketaide.CommitStatusTicket
+	presence      *pocketaide.ChatPresence
+	presenceCalls int
+	diagnostics   *pocketaide.ChatDiagnostics
+	diagCalls     int
+}
+
+func (f *fakePocketAide) ChatPresence(context.Context) (*pocketaide.ChatPresence, error) {
+	f.presenceCalls++
+	return f.presence, f.err
+}
+
+func (f *fakePocketAide) ChatDiagnostics(context.Context) (*pocketaide.ChatDiagnostics, error) {
+	f.diagCalls++
+	return f.diagnostics, f.err
+}
+
+func (f *fakePocketAide) RequestCommitStatus(_ context.Context, in pocketaide.CommitStatusRequest) (*pocketaide.CommitStatusTicket, error) {
+	f.requests = append(f.requests, in)
+	return f.ticket, f.err
 }
 
 func (f *fakePocketAide) Notify(_ context.Context, title, body, requester string) (*pocketaide.Result, error) {

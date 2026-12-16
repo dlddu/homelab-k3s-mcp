@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sort"
@@ -45,6 +46,7 @@ type Handler struct {
 	aws             awsconfig.Service
 	grafana         grafana.Service
 	opensearch      opensearch.Service
+	sql             opensearch.SQLService
 	sessionPlatform sessionplatform.Service
 	pocketAide      pocketaide.Service
 	drop            drop.Service
@@ -69,6 +71,37 @@ type Handler struct {
 	// events nil means eventlog.Log — the field exists so a test can read
 	// records as values instead of scraping the log.
 	events eventlog.Sink
+
+	sessionCreateWait  time.Duration
+	sessionArchiveWait time.Duration
+	sessionRestoreWait time.Duration
+	creates            *createTracker
+}
+
+const (
+	// Must stay under the public edge's 30s idle timeout (AC7).
+	defaultSessionCreateWait = 20 * time.Second
+	// Same edge bound as defaultSessionCreateWait (prd-session-archive AC2).
+	defaultSessionArchiveWait = 20 * time.Second
+	// Same edge bound again (prd-session-restore AC2).
+	defaultSessionRestoreWait = 20 * time.Second
+	// The control plane's 5-minute pod-ready bound plus a node scale-up's head start.
+	sessionCreatePendingHorizon = 6 * time.Minute
+)
+
+// WithSessionCreateWait sets how long session_create waits before answering pending (AC7).
+func WithSessionCreateWait(d time.Duration) Option {
+	return func(h *Handler) { h.sessionCreateWait = d }
+}
+
+// WithSessionArchiveWait sets how long session_archive waits before answering pending.
+func WithSessionArchiveWait(d time.Duration) Option {
+	return func(h *Handler) { h.sessionArchiveWait = d }
+}
+
+// WithSessionRestoreWait sets how long session_restore waits before answering pending.
+func WithSessionRestoreWait(d time.Duration) Option {
+	return func(h *Handler) { h.sessionRestoreWait = d }
 }
 
 // Option customises a Handler at construction.
@@ -121,6 +154,15 @@ func WithPocketAide(svc pocketaide.Service) Option {
 	}
 }
 
+// WithSQL installs the client of the backend's SQL databases.
+func WithSQL(svc opensearch.SQLService) Option {
+	return func(h *Handler) {
+		if svc != nil {
+			h.sql = svc
+		}
+	}
+}
+
 // WithDrop 은 drop 토큰 교환 클라이언트를 설치한다.
 func WithDrop(svc drop.Service) Option {
 	return func(h *Handler) {
@@ -148,6 +190,7 @@ func NewHandler(k8sSvc k8s.Service, ghSvc github.Service, awsSvc awsconfig.Servi
 		aws:             awsSvc,
 		grafana:         grafanaSvc,
 		opensearch:      osSvc,
+		sql:             opensearch.NewUnavailable(""),
 		sessionPlatform: sessionSvc,
 		pocketAide:      pocketaide.NewUnavailable(""),
 		drop:            drop.NewUnavailable(""),
@@ -155,6 +198,7 @@ func NewHandler(k8sSvc k8s.Service, ghSvc github.Service, awsSvc awsconfig.Servi
 		gateReader:      k8s.NewUnavailableTargetReader("the approval gate has no kubernetes client to read a target with"),
 		sensitiveKinds:  []string{defaultSensitiveKind},
 		registry:        toolRegistry,
+		creates:         newCreateTracker(),
 	}
 	h.gateCollectionReader = k8s.NewUnavailableTargetReader(
 		"the approval gate has no kubernetes client to read a selection with")
@@ -810,7 +854,11 @@ func (h *Handler) sessionList(ctx context.Context) (any, *rpcErr) {
 	for _, s := range sessions {
 		items = append(items, sessionFields(s))
 	}
-	return successResult(map[string]any{"sessions": items}), nil
+	result := map[string]any{"sessions": items}
+	if pending := h.creates.report(); len(pending) > 0 {
+		result["pendingCreates"] = pending
+	}
+	return successResult(result), nil
 }
 
 // A snapshotted session has had its pods reclaimed, so the control plane omits
@@ -827,6 +875,12 @@ func sessionFields(s sessionplatform.Session) map[string]any {
 	}
 	if s.Pod != "" {
 		fields["pod"] = s.Pod
+	}
+	if len(s.Plugins) != 0 {
+		fields["plugins"] = s.Plugins
+	}
+	if s.MemoryMultiplier > 1 {
+		fields["memoryMultiplier"] = s.MemoryMultiplier
 	}
 	return fields
 }
@@ -853,17 +907,36 @@ func (h *Handler) sessionRead(ctx context.Context, raw json.RawMessage) (any, *r
 		offset = oi
 	}
 
-	result, err := h.sessionPlatform.ReadSession(ctx, *id, offset)
+	read := sessionplatform.ReadRequest{Offset: offset}
+	if value, present := obj["ticket"]; present {
+		ticket, ok := value.(string)
+		if !ok || strings.TrimSpace(ticket) == "" {
+			return nil, errf(-32602, "ticket must be a non-empty string")
+		}
+		read.Ticket = ticket
+	}
+	if refusal := h.refuseSnapshot(ctx, *id, "read"); refusal != nil {
+		return refusal, nil
+	}
+
+	result, err := h.sessionPlatform.ReadSession(ctx, *id, read)
 	if err != nil {
 		return toolError(ctx, err), nil
 	}
 
-	return successResult(map[string]any{
+	fields := map[string]any{
 		"payload":    result.Payload,
 		"nextOffset": result.NextOffset,
 		"path":       result.Path,
 		"session":    sessionFields(result.Session),
-	}), nil
+	}
+	if result.Turn != nil {
+		fields["turn"] = result.Turn
+	}
+	if result.Turns != nil {
+		fields["turns"] = result.Turns
+	}
+	return successResult(fields), nil
 }
 
 // Both arguments are validated here so that a malformed call is refused before
@@ -886,16 +959,128 @@ func (h *Handler) sessionWrite(ctx context.Context, raw json.RawMessage) (any, *
 	if !ok {
 		return nil, errf(-32602, "payload must be a string")
 	}
+	var opts sessionplatform.WriteOptions
+	if v, present := obj["toolApprovals"]; present && v != nil {
+		// false would be dropped from the request body and mean the same as
+		// omitting it, so only a bool is taken and only true asks for it.
+		ask, ok := v.(bool)
+		if !ok {
+			return nil, errf(-32602, "toolApprovals must be a boolean")
+		}
+		opts.ToolApprovals = ask
+	}
 
-	result, err := h.sessionPlatform.WriteSession(ctx, *id, payload)
+	if refusal := h.refuseSnapshot(ctx, *id, "write"); refusal != nil {
+		return refusal, nil
+	}
+
+	result, err := h.sessionPlatform.WriteSession(ctx, *id, payload, opts)
 	if err != nil {
 		return toolError(ctx, err), nil
 	}
 
-	return successResult(map[string]any{
+	fields := map[string]any{"path": result.Path, "session": sessionFields(result.Session)}
+	if result.Ticket != "" {
+		fields["ticket"] = result.Ticket
+	}
+	if result.AcceptedSeq != nil {
+		fields["accepted_seq"] = *result.AcceptedSeq
+	}
+	return successResult(fields), nil
+}
+
+// sessionGitHubCredentialsInstall has a claude-code or codex-task session's own
+// pod issue a short-lived GitHub token and install it for its git and gh
+// (session-platform AC-E10). The token is issued by that pod's K3s MCP sidecar
+// and written in that pod; neither this server's caller nor this server sees
+// it. The arguments are github_app_installation_token's, parsed the same way.
+func (h *Handler) sessionGitHubCredentialsInstall(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	obj, ok := decodeObject(raw)
+	if !ok {
+		return nil, errf(-32602, "arguments must be an object")
+	}
+	id := optionalString(obj, "id")
+	if id == nil {
+		return nil, errf(-32602, "id is required")
+	}
+	var req sessionplatform.GitHubCredentialsRequest
+	if rv, present := obj["repositories"]; present && rv != nil {
+		arr, ok := rv.([]any)
+		if !ok {
+			return nil, errf(-32602, "repositories must be an array of strings")
+		}
+		for _, item := range arr {
+			s, ok := item.(string)
+			if !ok {
+				return nil, errf(-32602, "repositories must be an array of strings")
+			}
+			req.Repositories = append(req.Repositories, s)
+		}
+	}
+	if pv, present := obj["permissions"]; present && pv != nil {
+		m, ok := pv.(map[string]any)
+		if !ok {
+			return nil, errf(-32602, "permissions must be an object")
+		}
+		req.Permissions = make(map[string]string, len(m))
+		for name, level := range m {
+			s, ok := level.(string)
+			if !ok {
+				return nil, errf(-32602, "permissions must map each name to a string level")
+			}
+			req.Permissions[name] = s
+		}
+	}
+
+	// Like session_write, an archived session is not restored here: the
+	// restore can outlast the edge's idle timeout.
+	sess, err := h.sessionPlatform.GetSession(ctx, *id)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	if sess.State == "snapshot" {
+		return toolText(fmt.Sprintf("session %q is archived (state 'snapshot'): session_github_credentials_install "+
+			"does not restore it. Call session_restore with this id first, then wait until session_list reports the "+
+			"session 'active' and install again. Nothing was sent to the session.", *id), true), nil
+	}
+
+	result, err := h.sessionPlatform.InstallGitHubCredentials(ctx, *id, req)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	fields := map[string]any{
 		"path":    result.Path,
 		"session": sessionFields(result.Session),
-	}), nil
+		"files":   result.Files,
+	}
+	for key, value := range map[string]string{
+		"expiresAt": result.ExpiresAt, "repositorySelection": result.RepositorySelection, "permissions": result.Permissions,
+	} {
+		if value != "" {
+			fields[key] = value
+		}
+	}
+	return successResult(fields), nil
+}
+
+// refuseSnapshot keeps session_read and session_write from restoring a frozen
+// session as a side effect (prd-session-read AC2, prd-session-write AC2). The
+// control plane would restore it inside the call, and a restore can outlast
+// the edge's idle timeout, so the restore has one tool of its own that answers
+// pending instead. It returns nil when the call may go ahead. The check is a
+// passive read; a freeze that lands between it and the call still restores, as
+// the control plane always has.
+func (h *Handler) refuseSnapshot(ctx context.Context, id, verb string) any {
+	sess, err := h.sessionPlatform.GetSession(ctx, id)
+	if err != nil {
+		return toolError(ctx, err)
+	}
+	if sess.State != "snapshot" {
+		return nil
+	}
+	return toolText(fmt.Sprintf("session %q is archived (state 'snapshot'): session_%s does not restore it. "+
+		"Call session_restore with this id first, then wait until session_list reports the session 'active' "+
+		"and %s it again. Nothing was sent to the session.", id, verb, verb), true)
 }
 
 func (h *Handler) sessionCreate(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
@@ -920,12 +1105,86 @@ func (h *Handler) sessionCreate(ctx context.Context, raw json.RawMessage) (any, 
 	if strings.TrimSpace(req.Name) == "" {
 		return nil, errf(-32602, "name is required and must contain a non-whitespace character")
 	}
-
-	created, err := h.sessionPlatform.CreateSession(ctx, req)
-	if err != nil {
-		return toolError(ctx, err), nil
+	memory, rerr := memoryMultiplierArg(obj)
+	if rerr != nil {
+		return nil, rerr
 	}
-	return successResult(map[string]any{"session": sessionFields(*created)}), nil
+	if memory != nil {
+		req.MemoryMultiplier = *memory
+	}
+	if v, present := obj["plugins"]; present && v != nil {
+		list, ok := v.([]any)
+		if !ok || len(list) == 0 {
+			return nil, errf(-32602, "plugins must be a non-empty array of plugin names")
+		}
+		req.Plugins = make([]string, 0, len(list))
+		for _, item := range list {
+			name, ok := item.(string)
+			if !ok {
+				return nil, errf(-32602, "plugins must be a non-empty array of plugin names")
+			}
+			req.Plugins = append(req.Plugins, name)
+		}
+	}
+
+	// Detached on purpose (AC7): when the edge cuts a slow call, a create still
+	// riding the request's context is cancelled and the control plane reclaims
+	// the half-made pod. WithoutCancel keeps the tenant identity in ctx.
+	type outcome struct {
+		session *sessionplatform.Session
+		err     error
+	}
+	done := make(chan outcome, 1)
+	started := time.Now()
+	go func() {
+		created, err := h.sessionPlatform.CreateSession(context.WithoutCancel(ctx), req)
+		done <- outcome{created, err}
+	}()
+
+	wait := h.sessionCreateWait
+	if wait <= 0 {
+		wait = defaultSessionCreateWait
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case got := <-done:
+		if got.err != nil {
+			return toolError(ctx, got.err), nil
+		}
+		return successResult(map[string]any{"session": sessionFields(*got.session)}), nil
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+
+	tracked := h.creates.add(strings.TrimSpace(req.Name), req.WorkloadType, started)
+	go func() {
+		got := <-done
+		h.creates.finish(tracked, got.session, got.err)
+		elapsed := time.Since(started).Round(time.Millisecond)
+		if got.err != nil {
+			slog.Warn("session_create finished after the tool answered", "name", req.Name,
+				"workloadType", req.WorkloadType, "elapsed", elapsed, "result", "error", "error", got.err.Error())
+			return
+		}
+		slog.Info("session_create finished after the tool answered", "name", req.Name,
+			"workloadType", req.WorkloadType, "elapsed", elapsed, "result", "success", "id", got.session.ID)
+	}()
+	return successResult(map[string]any{
+		"pending": true,
+		"session": map[string]any{
+			"name":         strings.TrimSpace(req.Name),
+			"workloadType": req.WorkloadType,
+			"state":        "starting",
+		},
+		"message": fmt.Sprintf("The session is still starting after %s; the control plane keeps provisioning it "+
+			"(a pod may be waiting for a node to scale up). Do not call session_create again for it — poll "+
+			"session_list for a session named %q, which appears there once it is active. Until then "+
+			"session_list also reports this create under 'pendingCreates' with its state: 'starting', "+
+			"'created' with the id, or 'failed' with the control plane's error, after which it is safe to "+
+			"create again. If neither has changed within about %s, provisioning failed.",
+			wait, strings.TrimSpace(req.Name), sessionCreatePendingHorizon),
+	}), nil
 }
 
 func (h *Handler) sessionDelete(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
@@ -942,6 +1201,181 @@ func (h *Handler) sessionDelete(ctx context.Context, raw json.RawMessage) (any, 
 		return toolError(ctx, err), nil
 	}
 	return successResult(map[string]any{"id": *id, "deleted": true}), nil
+}
+
+// memoryMultiplierArg reads the optional memoryMultiplier of session_create,
+// session_restore and session_recover: one of the control plane's tiers.
+func memoryMultiplierArg(obj map[string]any) (*int, *rpcErr) {
+	v, present := obj["memoryMultiplier"]
+	if !present || v == nil {
+		return nil, nil
+	}
+	n, ok := intValue(v)
+	if !ok || (n != 1 && n != 2 && n != 4 && n != 8) {
+		return nil, errf(-32602, "memoryMultiplier must be one of 1, 2, 4, 8")
+	}
+	m := int(n)
+	return &m, nil
+}
+
+// restoreOptions reads session_restore's and session_recover's optional
+// memoryMultiplier. Unlike session_create, 1 is kept: it lowers the tier.
+func restoreOptions(obj map[string]any) (sessionplatform.RestoreOptions, *rpcErr) {
+	m, rerr := memoryMultiplierArg(obj)
+	return sessionplatform.RestoreOptions{MemoryMultiplier: m}, rerr
+}
+
+func (h *Handler) sessionRecover(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	obj, ok := decodeObject(raw)
+	if !ok {
+		return nil, errf(-32602, "arguments must be an object")
+	}
+	id := optionalString(obj, "id")
+	if id == nil {
+		return nil, errf(-32602, "id is required")
+	}
+
+	opts, bad := restoreOptions(obj)
+	if bad != nil {
+		return nil, bad
+	}
+
+	recovered, err := h.sessionPlatform.RecoverSession(ctx, *id, opts)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	return successResult(map[string]any{"session": recovered}), nil
+}
+
+func (h *Handler) sessionArchive(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	obj, ok := decodeObject(raw)
+	if !ok {
+		return nil, errf(-32602, "arguments must be an object")
+	}
+	id := optionalString(obj, "id")
+	if id == nil {
+		return nil, errf(-32602, "id is required")
+	}
+
+	// Detached for the same reason as session_create: a claude-code archive
+	// can outlast the edge's idle timeout, and a cancelled request would make
+	// the control plane abandon the freeze half way.
+	type outcome struct {
+		session *sessionplatform.Session
+		err     error
+	}
+	done := make(chan outcome, 1)
+	started := time.Now()
+	go func() {
+		archived, err := h.sessionPlatform.ArchiveSession(context.WithoutCancel(ctx), *id)
+		done <- outcome{archived, err}
+	}()
+
+	wait := h.sessionArchiveWait
+	if wait <= 0 {
+		wait = defaultSessionArchiveWait
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case got := <-done:
+		if got.err != nil {
+			return toolError(ctx, got.err), nil
+		}
+		return successResult(map[string]any{"session": sessionFields(*got.session)}), nil
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+
+	go func() {
+		got := <-done
+		elapsed := time.Since(started).Round(time.Millisecond)
+		if got.err != nil {
+			slog.Warn("session_archive finished after the tool answered", "id", *id,
+				"elapsed", elapsed, "result", "error", "error", got.err.Error())
+			return
+		}
+		slog.Info("session_archive finished after the tool answered", "id", *id,
+			"elapsed", elapsed, "result", "success", "state", got.session.State)
+	}()
+	return successResult(map[string]any{
+		"pending": true,
+		"session": map[string]any{"id": *id, "state": "archiving"},
+		"message": fmt.Sprintf("The archive is still running after %s (a claude-code session first waits for "+
+			"its running turn to finish); the control plane keeps going. Do not call session_restore on it "+
+			"meanwhile, since that would bring it back. Poll session_list: the session's "+
+			"state turns 'snapshot' and its pod disappears once the archive is committed. If it is still "+
+			"'active' after about 10 minutes, the archive failed and the session was left running.",
+			wait),
+	}), nil
+}
+
+func (h *Handler) sessionRestore(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	obj, ok := decodeObject(raw)
+	if !ok {
+		return nil, errf(-32602, "arguments must be an object")
+	}
+	id := optionalString(obj, "id")
+	if id == nil {
+		return nil, errf(-32602, "id is required")
+	}
+	opts, bad := restoreOptions(obj)
+	if bad != nil {
+		return nil, bad
+	}
+
+	// Detached for the same reason as session_create and session_archive: a
+	// restore waits for a fresh pod and the archive, which can outlast the
+	// edge's idle timeout. The control plane keeps restoring after a caller
+	// leaves (session-platform AC-A4); this keeps the call itself from failing.
+	type outcome struct {
+		session *sessionplatform.Session
+		err     error
+	}
+	done := make(chan outcome, 1)
+	started := time.Now()
+	go func() {
+		restored, err := h.sessionPlatform.RestoreSession(context.WithoutCancel(ctx), *id, opts)
+		done <- outcome{restored, err}
+	}()
+
+	wait := h.sessionRestoreWait
+	if wait <= 0 {
+		wait = defaultSessionRestoreWait
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case got := <-done:
+		if got.err != nil {
+			return toolError(ctx, got.err), nil
+		}
+		return successResult(map[string]any{"session": sessionFields(*got.session)}), nil
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+
+	go func() {
+		got := <-done
+		elapsed := time.Since(started).Round(time.Millisecond)
+		if got.err != nil {
+			slog.Warn("session_restore finished after the tool answered", "id", *id,
+				"elapsed", elapsed, "result", "error", "error", got.err.Error())
+			return
+		}
+		slog.Info("session_restore finished after the tool answered", "id", *id,
+			"elapsed", elapsed, "result", "success", "state", got.session.State)
+	}()
+	return successResult(map[string]any{
+		"pending": true,
+		"session": map[string]any{"id": *id, "state": "restoring"},
+		"message": fmt.Sprintf("The restore is still running after %s (a fresh pod may be pulling its image or "+
+			"waiting for a node, then the archive is applied); the control plane keeps going. Do not call "+
+			"session_restore again for it — poll session_list until the session's state turns 'active' and it "+
+			"has a pod, then use session_read and session_write. If it is still 'snapshot' after about 15 "+
+			"minutes, the restore failed and session_restore can be called again.",
+			wait),
+	}), nil
 }
 
 func (h *Handler) grafanaToken(ctx context.Context) (any, *rpcErr) {
@@ -977,7 +1411,11 @@ func grafanaTokenEnv(creds *grafana.Credentials) string {
 	fmt.Fprintf(&b, "GRAFANA_METRICS_USER=%s\n", creds.MetricsUser)
 	fmt.Fprintf(&b, "GRAFANA_LOGS_URL=%s\n", creds.LogsURL)
 	fmt.Fprintf(&b, "GRAFANA_LOGS_USER=%s\n", creds.LogsUser)
-	fmt.Fprintf(&b, "# GRAFANA_TOKEN is the shared Basic-auth password for both *_USER values above\n")
+	if creds.TracesURL != "" {
+		fmt.Fprintf(&b, "GRAFANA_TRACES_URL=%s\n", creds.TracesURL)
+		fmt.Fprintf(&b, "GRAFANA_TRACES_USER=%s\n", creds.TracesUser)
+	}
+	fmt.Fprintf(&b, "# GRAFANA_TOKEN is the shared Basic-auth password for every *_USER value above\n")
 	fmt.Fprintf(&b, "GRAFANA_TOKEN=%s\n", creds.Token)
 	return b.String()
 }
@@ -1068,6 +1506,80 @@ func (h *Handler) opensearchDocumentDelete(ctx context.Context, raw json.RawMess
 		"id":     result.ID,
 		"result": result.Result,
 	}), nil
+}
+
+func (h *Handler) dbQuery(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	database, statement, params, rerr := parseSQLArgs(raw)
+	if rerr != nil {
+		return nil, rerr
+	}
+	obj, _ := decodeObject(raw)
+	var maxRows *int64
+	if v, present := obj["max_rows"]; present {
+		n, ok := intValue(v)
+		if !ok {
+			return nil, errf(-32602, "max_rows must be an integer")
+		}
+		maxRows = &n
+	}
+
+	result, err := h.sql.SQLQuery(ctx, database, statement, params, maxRows)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	return successResult(map[string]any{
+		"database":  database,
+		"columns":   result.Columns,
+		"rows":      result.Rows,
+		"row_count": result.RowCount,
+		"truncated": result.Truncated,
+	}), nil
+}
+
+func (h *Handler) dbExec(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	database, statement, params, rerr := parseSQLArgs(raw)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if obj, _ := decodeObject(raw); obj["max_rows"] != nil {
+		return nil, errf(-32602, "max_rows applies to db_query only")
+	}
+
+	result, err := h.sql.SQLExec(ctx, database, statement, params)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	return successResult(map[string]any{
+		"database":          database,
+		"rows_affected":     result.RowsAffected,
+		"last_insert_rowid": result.LastInsertRowID,
+	}), nil
+}
+
+// parseSQLArgs keeps an omitted params (nil: db_exec runs a batch) apart from
+// an empty one (one statement without placeholders).
+func parseSQLArgs(raw json.RawMessage) (string, string, []any, *rpcErr) {
+	obj, ok := decodeObject(raw)
+	if !ok {
+		return "", "", nil, errf(-32602, "arguments must be an object")
+	}
+	database := optionalString(obj, "database")
+	if database == nil || *database == "" {
+		return "", "", nil, errf(-32602, "database is required")
+	}
+	statement := optionalString(obj, "sql")
+	if statement == nil || strings.TrimSpace(*statement) == "" {
+		return "", "", nil, errf(-32602, "sql is required")
+	}
+	var params []any
+	if v, present := obj["params"]; present {
+		list, ok := v.([]any)
+		if !ok {
+			return "", "", nil, errf(-32602, "params must be an array")
+		}
+		params = list
+	}
+	return *database, *statement, params, nil
 }
 
 func optionalString(obj map[string]any, key string) *string {

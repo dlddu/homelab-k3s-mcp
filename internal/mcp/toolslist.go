@@ -718,42 +718,50 @@ const toolsListJSON = `{
       }
     },
     {
-      "name": "github_commit_status_create",
-      "description": "Write one commit status on a commit in a repository the server's GitHub App is installed on. The caller never receives a credential: the server mints an installation token scoped to that one repository and to statuses: write, spends it on this single call, and discards it. The owner is the installation account and is not a parameter. Only contexts starting with one of the prefixes in GITHUB_COMMIT_STATUS_CONTEXT_PREFIXES may be written, and a deployment without that setting refuses every call. Requires GITHUB_APP_CLIENT_ID, GITHUB_APP_INSTALLATION_ID, and GITHUB_APP_PRIVATE_KEY (inline PEM) on the server.",
+      "name": "github_commit_status_request",
+      "description": "Ask the owner to approve one GitHub commit status, and return at once. The request — repository, sha, state, context, description, target_url — is stored in PocketAide (dlddu/pocket-aide) for the person who registered this server as a caller there; they get a push notification and approve or reject it in the PocketAide app. Only when they approve does PocketAide write the status to GitHub, with its own GitHub App. This tool never writes to GitHub and returns no credential: a successful result means the approval was requested, not that the status exists. Watch the commit's statuses (or the pull request's checks) to learn the outcome, and carry on once the status appears; a rejected request writes nothing. Only contexts starting with one of the prefixes in GITHUB_COMMIT_STATUS_CONTEXT_PREFIXES may be requested, and a deployment without that setting refuses every call. Uses the same PocketAide address and service account token as the approval gate (APPROVAL_GATE_URL).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "repository": {
             "type": "string",
-            "description": "Repository name without its owner, e.g. \"homelab-k3s-mcp\". Must be installed for the App."
+            "description": "Repository as owner/name, e.g. \"dlddu/homelab-k3s-mcp\". PocketAide's GitHub App must be installed on it for the approval to be written."
           },
           "sha": {
             "type": "string",
-            "description": "Full 40-character hex commit SHA. Short SHAs, branches and tags are rejected."
+            "description": "Full 40-character hex commit SHA, usually a pull request's head. Short SHAs, branches and tags are rejected."
           },
           "state": {
             "type": "string",
             "enum": ["error", "failure", "pending", "success"],
-            "description": "Status state."
+            "description": "Status state to write once approved."
           },
           "context": {
             "type": "string",
-            "description": "Status label, e.g. \"homelab-k3s-mcp/e2e\". Must start with one of the server's allowed prefixes."
+            "description": "Status label, e.g. \"review/manual-approval\". Must start with one of the server's allowed prefixes; 255 characters or fewer."
           },
           "description": {
             "type": "string",
-            "description": "Short human-readable description, 140 characters or fewer."
+            "description": "Short human-readable status description, 140 characters or fewer."
           },
           "target_url": {
             "type": "string",
-            "description": "Absolute http(s) URL the status links to."
+            "description": "Absolute http(s) URL the status links to, e.g. the pull request."
+          },
+          "requester": {
+            "type": "string",
+            "description": "Who is asking, written by you: the person or agent and what it is working on (e.g. \"Claude Code 세션 — pocket-aide PR #405 검토\"). 1 to 200 characters after trimming. Shown on the approval screen as written; not verified."
+          },
+          "explanation": {
+            "type": "string",
+            "description": "Optional: why this status should be written, in one or two Korean sentences. Shown to the approver as the agent's unverified explanation; 2000 characters or fewer."
           }
         },
-        "required": ["repository", "sha", "state", "context"],
+        "required": ["repository", "sha", "state", "context", "requester"],
         "additionalProperties": false
       },
       "annotations": {
-        "title": "Create GitHub Commit Status",
+        "title": "Request GitHub Commit Status Approval",
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
@@ -863,8 +871,73 @@ const toolsListJSON = `{
       }
     },
     {
+      "name": "db_query",
+      "description": "Run one read-only SQL statement on a named SQLite database kept by the docstore backend (the same server as the opensearch_* tools, which keeps SQL databases next to its indices). Provide 'database' and 'sql'; bind values with ? or ?N placeholders and 'params' (strings, numbers, booleans as 0/1, null; arrays and objects are bound as their JSON text, so json_extract works on them). Statements that would write (INSERT, UPDATE, DELETE, CREATE, ...) are refused here: use db_exec. Returns columns, rows (one array per row; blobs as {\"$base64\": ...}), row_count and truncated — rows stop at 'max_rows' (default 1000, maximum 10000) or about 1 MiB, and truncated says whether more were left. A database that does not exist yet is an error, not an empty result. Statements are interrupted after 30 seconds.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "type": "string",
+            "description": "Database name: 1-64 of [a-z0-9_-], starting with a letter or digit."
+          },
+          "sql": {
+            "type": "string",
+            "description": "Exactly one read-only SQLite statement (SELECT, WITH ... SELECT, read-only PRAGMA)."
+          },
+          "params": {
+            "type": "array",
+            "description": "Positional values for the ? / ?N placeholders. Optional."
+          },
+          "max_rows": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "description": "Maximum rows to return. Defaults to 1000."
+          }
+        },
+        "required": ["database", "sql"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Query docstore SQL Database",
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "db_exec",
+      "description": "Change a named SQLite database kept by the docstore backend: create tables and indexes, insert, update, delete. The database is created on first use. With 'params' (an array, possibly empty) 'sql' must be exactly one statement and its ? / ?N placeholders are bound from params; without 'params' the whole text runs as a batch of statements (e.g. CREATE TABLE ...; CREATE INDEX ...;). Each call is its own unit of work: wrap several statements in BEGIN; ... COMMIT; inside one batch to make them atomic — a transaction left open when the call ends is rolled back and reported as an error, and a failing batch rolls back its own transaction. Returns rows_affected (all rows changed by the call) and last_insert_rowid. Constraint violations, syntax errors, a locked database and the 30-second statement limit come back as errors with SQLite's message. Use db_query to read rows.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "type": "string",
+            "description": "Database name: 1-64 of [a-z0-9_-], starting with a letter or digit. Created if it does not exist."
+          },
+          "sql": {
+            "type": "string",
+            "description": "One statement when params is given; otherwise a batch of statements separated by semicolons."
+          },
+          "params": {
+            "type": "array",
+            "description": "Positional values for the ? / ?N placeholders of a single statement. Omit to run sql as a batch."
+          }
+        },
+        "required": ["database", "sql"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Execute on docstore SQL Database",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "grafana_token",
-      "description": "Mint a short-lived Grafana Cloud token (valid 1 hour) scoped to metrics and log read access, and return it with the static query endpoints and instance IDs needed to use it. The Grafana Cloud metrics (Mimir/Prometheus) and logs (Loki) endpoints use HTTP Basic auth where the password is this token and the username is the data source's numeric instance ID, so the token alone is not enough. The access policy and one-hour TTL are fixed on the server, so this tool takes no arguments. Returns a text/plain .env file with GRAFANA_METRICS_URL, GRAFANA_METRICS_USER, GRAFANA_LOGS_URL, GRAFANA_LOGS_USER and GRAFANA_TOKEN (the shared password). Requires GRAFANA_ISSUER_TOKEN, GRAFANA_READ_POLICY_ID, GRAFANA_REGION, GRAFANA_METRICS_URL, GRAFANA_METRICS_USER, GRAFANA_LOGS_URL and GRAFANA_LOGS_USER on the server.",
+      "description": "Mint a short-lived Grafana Cloud token (valid 1 hour) scoped to metrics, log and trace read access, and return it with the static query endpoints and instance IDs needed to use it. The Grafana Cloud metrics (Mimir/Prometheus), logs (Loki) and traces (Tempo, queried under /tempo, e.g. /tempo/api/search with TraceQL) endpoints use HTTP Basic auth where the password is this token and the username is the data source's numeric instance ID, so the token alone is not enough. The access policy and one-hour TTL are fixed on the server, so this tool takes no arguments. Returns a text/plain .env file with GRAFANA_METRICS_URL, GRAFANA_METRICS_USER, GRAFANA_LOGS_URL, GRAFANA_LOGS_USER, GRAFANA_TRACES_URL and GRAFANA_TRACES_USER (the traces pair only when the server has GRAFANA_TRACES_URL and GRAFANA_TRACES_USER set) and GRAFANA_TOKEN (the shared password). Requires GRAFANA_ISSUER_TOKEN, GRAFANA_READ_POLICY_ID, GRAFANA_REGION, GRAFANA_METRICS_URL, GRAFANA_METRICS_USER, GRAFANA_LOGS_URL and GRAFANA_LOGS_USER on the server.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -880,7 +953,7 @@ const toolsListJSON = `{
     },
     {
       "name": "session_create",
-      "description": "Create a new session-platform session. The control plane provisions a dedicated workload pod for it and waits until that pod's agent answers, so this call BLOCKS — typically seconds, up to a few minutes on a cold image pull — and returns the session already 'active' with its 'pod', ready for session_write and session_read. 'workloadType' picks the workload and is fixed for the session's lifetime: 'shell' (the default) is an interactive PTY shell, and the agent types (for example 'claude-code', 'approval-gated', 'minimax-code') run one prompt per write. The types available are the ones this deployment offers, read from the control plane on each call rather than fixed here; a type it does not offer is refused before anything is created, and the refusal lists the offered ones. 'model' applies to agent types only and defaults to the platform default. Names are not unique: calling again with the same arguments creates a second session and a second pod. A blank name, an unknown workloadType or a model on a shell session is refused without creating anything. Delete sessions you no longer need with session_delete. Requires SESSION_PLATFORM_ENDPOINT on the server.",
+      "description": "Create a new session-platform session. The control plane provisions a dedicated workload pod for it and waits until that pod's agent answers. This call waits at most about 20 seconds: when the pod is Ready by then it returns the session already 'active' with its 'pod', ready for session_write and session_read; when it is not (a cold image pull, or a pod waiting for a node to scale up), it returns isError=false with 'pending': true, a session whose state is 'starting', and a 'message'. Provisioning continues on the control plane after a pending answer, so do not call session_create again for it — poll session_list for the session's name, which appears there once it is active; until then session_list also reports the create under 'pendingCreates' with its state — 'starting', 'created' with the id, or 'failed' with the control plane's error (only then create it again); if nothing has changed within about 6 minutes, provisioning failed. 'workloadType' picks the workload and is fixed for the session's lifetime: 'shell' (the default) is an interactive PTY shell, and the agent types (for example 'claude-code', 'codex-chat', 'codex-task', 'minimax-code') run one prompt per write. The types available are the ones this deployment offers, read from the control plane on each call rather than fixed here; a type it does not offer is refused before anything is created, and the refusal lists the offered ones. 'model' applies to agent types only and defaults to the platform default. 'plugins' names the marketplace plugins the session gets, for the types that load them ('claude-code', 'codex-chat', 'codex-task', 'minimax-code'); omitted, a codex-chat session gets the deployment's default plugins and every other type gets none; given, the list is exactly what the session gets and replaces codex-chat's default, so list that default too to keep it. 'memoryMultiplier' (1, 2, 4 or 8) multiplies the workload container's memory request/limit over the platform default (currently 512Mi/1Gi: 2 -> 1Gi/2Gi, 4 -> 2Gi/4Gi, 8 -> 4Gi/8Gi); omitted keeps the default, applies to every workload type, is kept across snapshot/restore, and changes only through session_restore or session_recover. The deployment may run sessions above 1 on dedicated nodes, so their first pod can take longer to start. Names are not unique: calling again with the same arguments creates a second session and a second pod. A blank name, an unknown workloadType or a model on a shell session is refused without creating anything. Delete sessions you no longer need with session_delete. Requires SESSION_PLATFORM_ENDPOINT on the server.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -897,6 +970,22 @@ const toolsListJSON = `{
           "model": {
             "type": "string",
             "description": "Model for an agent session. Omit to use the platform default. Not allowed for 'shell', and refused by the control plane for a type that takes no model choice."
+          },
+          "plugins": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            },
+            "description": "Marketplace plugins for this session, by name in the platform marketplace without an '@marketplace' suffix (for example ['session-platform', 'development']). Omitted, only codex-chat gets default plugins (the deployment's); claude-code, codex-task and minimax-code get none. Given, it is exactly the session's plugins, replacing codex-chat's default rather than adding to it. Immutable after creation and kept across snapshot/restore. Refused by the control plane for 'shell' and 'approval-gated', and for an empty, duplicate or malformed list. A name the marketplace does not list makes a claude-code create fail and leaves a codex-chat, codex-task or minimax-code session without plugins; minimax-code gets its K3s MCP tools only from a selected plugin that declares them (mcp-servers does), so name that plugin to get them. Null is the same as omitting it, as for the other arguments."
+          },
+          "memoryMultiplier": {
+            "type": "integer",
+            "enum": [1, 2, 4, 8],
+            "description": "Multiplies the workload container's memory request/limit over the platform default (currently 512Mi/1Gi). Omit or pass 1 to keep the default. Applies to every workload type; kept across snapshot/restore and changed only by session_restore or session_recover."
           }
         },
         "required": ["name"],
@@ -912,7 +1001,7 @@ const toolsListJSON = `{
     },
     {
       "name": "session_list",
-      "description": "List the sessions the session-platform control plane holds. The control plane is reachable only from inside the cluster, so this tool is the way to see the inventory without an ingress or a port-forward. Takes no arguments. Returns each session's id, name, workloadType (shell or an agent type), state (active | idle | snapshot), pod (absent while a session is snapshotted and its pods are reclaimed), createdAt and lastAccess. Listing is passive: it does not promote an idle session, restore a snapshot, or refresh lastAccess. An empty control plane returns an empty list, not an error. Requires SESSION_PLATFORM_ENDPOINT on the server.",
+      "description": "List the sessions the session-platform control plane holds. The control plane is reachable only from inside the cluster, so this tool is the way to see the inventory without an ingress or a port-forward. Takes no arguments. Returns each session's id, name, workloadType (shell or an agent type), state (active | idle | snapshot), pod (absent while a session is snapshotted and its pods are reclaimed), createdAt and lastAccess. When session_create recently answered 'pending', the result also carries 'pendingCreates': each such create's name, workloadType, startedAt and state — 'starting' while the control plane is still provisioning it, 'created' with the session id, or 'failed' with the control plane's error — kept for about 15 minutes after it ends and forgotten if this server restarts. Listing is passive: it does not promote an idle session, restore a snapshot, or refresh lastAccess. An empty control plane returns an empty list, not an error. Requires SESSION_PLATFORM_ENDPOINT on the server.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -928,13 +1017,18 @@ const toolsListJSON = `{
     },
     {
       "name": "session_read",
-      "description": "Read a session-platform session's accumulated workload output from a byte-offset cursor. Pass 'offset' 0 (or omit it) for everything since the session started, then pass the returned 'nextOffset' to get only what has accumulated since; the same cursor always returns the same span, so reading never consumes output. What the output is depends on the session's workloadType: for 'shell' it is merged PTY stdout/stderr, for 'claude-code' it is the assistant text deltas plus diagnostic stderr. Reading is NOT passive: the control plane activates the target first, so an idle session is promoted and a snapshotted session is restored (its pod is recreated) before the read. The branch that served the call is reported as 'path' ('active', 'idle->active->read' or 'snapshot->restore->read') and the session is returned as it stands after the read, so that side effect is never silent. An unknown id is a not-found error and a negative offset is an argument error; neither touches the session. Requires SESSION_PLATFORM_ENDPOINT on the server.",
+      "description": "Read a session-platform session's accumulated workload output from a byte-offset cursor. A supporting agent may also return turns, or a single turn for a requested ticket, with its sequence, state and collected final answer when available. Pass 'offset' 0 (or omit it) for everything since the session started, then pass the returned 'nextOffset' to get only what has accumulated since; the same cursor always returns the same span, so reading never consumes output. What the output is depends on the session's workloadType: for 'shell' it is merged PTY stdout/stderr, for 'claude-code' it is the assistant text deltas plus diagnostic stderr. Reading is NOT passive for an idle session: the control plane promotes it to active before the read. An archived (snapshot) session is refused, not restored: call session_restore first and read once session_list reports it active. The branch that served the call is reported as 'path' ('active' or 'idle->active->read') and the session is returned as it stands after the read, so the promotion is never silent. An unknown id is a not-found error, a negative offset is an argument error and an archived session is refused; none of them touches the session. Requires SESSION_PLATFORM_ENDPOINT on the server.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string",
             "description": "Session id, as reported by session_list."
+          },
+          "ticket": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional opaque ticket from session_write for this session. Request the corresponding turn alongside the output page."
           },
           "offset": {
             "type": "integer",
@@ -955,7 +1049,7 @@ const toolsListJSON = `{
     },
     {
       "name": "session_write",
-      "description": "Inject input into a session-platform session's workload. What the payload means depends on the session's workloadType: for 'shell' it is written to the PTY's stdin (a command, or keystrokes), for 'claude-code' it is queued as one prompt run. Either way the call is NON-BLOCKING — it returns once the control plane accepts the payload, not once the workload finishes — so the response carries no output and anything produced in response is recovered afterwards with session_read. Writing is NOT passive: like session_read it activates its target first, so an idle session is promoted and a snapshotted session is restored (its pod is recreated) rather than refused. The branch that served the call is reported as 'path' ('active', 'idle->active->write' or 'snapshot->restore->write') and the session is returned as it stands after the write, so a write that revived a parked session is never silent. Refusals arrive distinguished: an unknown id is a not-found error, a payload over the per-write limit (1 MiB per claude-code prompt) and an exhausted output quota are both permanent (retrying will not help, and existing output stays readable), while a full prompt queue is the one refusal worth retrying once a queued prompt finishes. Requires SESSION_PLATFORM_ENDPOINT on the server.",
+      "description": "Inject input into a session-platform session's workload. What the payload means depends on the session's workloadType: for 'shell' it is written to the PTY's stdin (a command, or keystrokes), for 'claude-code' it is queued as one prompt run. Either way the call is NON-BLOCKING — it returns once the control plane accepts the payload, not once the workload finishes — so a supporting worker can return its ticket and accepted_seq. The response carries no output and anything produced in response is recovered afterwards with session_read. Writing is NOT passive for an idle session: like session_read it promotes it to active first. An archived (snapshot) session is refused, not restored: call session_restore first and write once session_list reports it active. The branch that served the call is reported as 'path' ('active' or 'idle->active->write') and the session is returned as it stands after the write, so a write that woke a parked session is never silent. Refusals arrive distinguished: an unknown id is a not-found error, an archived session is refused without anything being sent, a payload over the per-write limit (1 MiB per claude-code prompt) and an exhausted output quota are both permanent (retrying will not help, and existing output stays readable), while a full prompt queue is the one refusal worth retrying once a queued prompt finishes. For a 'claude-code' session, 'toolApprovals': true asks for every tool call of the one turn this write queues that the platform policy allows to wait for YOUR decision — the turn stops at each such call until you approve or deny it with session_tool_approval_decide, and session_tool_approvals is where you read what is waiting. It does not widen the policy: calls the policy denies stay denied and never reach you. Omitted or false runs the turn the platform's own way, and the next write without it does too. Asking it of any other workload type is refused with an invalid-argument error and nothing is written. Requires SESSION_PLATFORM_ENDPOINT on the server.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -966,6 +1060,10 @@ const toolsListJSON = `{
           "payload": {
             "type": "string",
             "description": "Raw workload input. For a 'shell' session this goes to the PTY stdin, so include a trailing newline to submit a command. For a 'claude-code' session this is one prompt, limited to 1 MiB of UTF-8 bytes."
+          },
+          "toolApprovals": {
+            "type": "boolean",
+            "description": "Ask for the tool calls of the one 'claude-code' turn this write queues to wait for the session owner's decision. true stops the turn at every call the platform policy allows until it is decided (read them with session_tool_approvals, decide with session_tool_approval_decide); the policy's own denials are unaffected and never put to a person. It applies to this turn only — the next write without it runs the platform's own way. The control plane refuses it on a session of another workload type without activating the session. Null is the same as omitting it, as for the other arguments."
           }
         },
         "required": ["id", "payload"],
@@ -973,6 +1071,71 @@ const toolsListJSON = `{
       },
       "annotations": {
         "title": "Write to Session",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "session_tool_approvals",
+      "description": "List the tool calls a 'claude-code' session's running turn has put to you for a decision. Only a turn queued by a session_write with 'toolApprovals': true stops this way, and only the calls the platform policy already allows reach you — a call the policy denies is denied without asking anyone, so nothing here is a way around it. Each entry carries the tool, the arguments THE MODEL asked for (an approval runs them unchanged — there is no way to edit them), 'argsHash' (a sha256 over the tool and those arguments), 'toolUseId' and 'expiresAt'; the response also carries 'epoch', which names the run of the session these calls were put up in. Pass the entry's 'id', its 'argsHash' and that 'epoch' to session_tool_approval_decide: that is how a decision is bound to the exact call you read. This call is PASSIVE — like session_list it never promotes an idle session, never restores a snapshot and does not count as an access; a session with no live pod has no running turn, so it lists nothing. The list is a point in time: a call disappears from it once decided, once its turn ends, once a snapshot closes it, or once its window passes, so read it again rather than caching ids. Refusals arrive distinguished: an unknown id is a not-found error, and a session of another workload type is an invalid-argument error. Requires SESSION_PLATFORM_ENDPOINT on the server.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Session id, as reported by session_list."
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "List Waiting Tool Calls",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "session_tool_approval_decide",
+      "description": "Approve or deny one tool call a 'claude-code' session's running turn is waiting on. An approval lets that one call run with the arguments the model made, unchanged; a denial refuses it with your 'reason', which the model receives as the tool's result. Either way the turn goes on with the decision inside the same turn, and the session's output records what was asked, who decided and the 'note'. The decision is BOUND to the call you read: pass the 'id', the 'argsHash' and the 'epoch' exactly as session_tool_approvals reported them. A mismatch is refused rather than applied — a conflict error means the model has changed that call's arguments since you read them, or the session has restarted/been restored into a new run, and the fix is to list again and decide on what is waiting now. A call that is no longer waiting (already decided, closed with its turn, or past its window) is a not-found error, so a repeated decision changes nothing. One decision per call; there is no bulk form and no standing approval. Deciding counts as an access, like a write. Who decided is recorded as the identity this server authenticates as, not anything passed here. Requires SESSION_PLATFORM_ENDPOINT on the server.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Session id, as reported by session_list."
+          },
+          "approvalId": {
+            "type": "string",
+            "description": "The waiting call's 'id' from session_tool_approvals ('ap_' and 16 hex digits)."
+          },
+          "decision": {
+            "type": "string",
+            "enum": ["approve", "deny"],
+            "description": "'approve' runs the call as the model made it; 'deny' refuses it and the model gets the reason as the tool's result."
+          },
+          "argsHash": {
+            "type": "string",
+            "description": "The 'argsHash' session_tool_approvals reported for this call. It binds the decision to the arguments you actually read."
+          },
+          "epoch": {
+            "type": "string",
+            "description": "The 'epoch' session_tool_approvals reported with the list. It binds the decision to the run of the session that put the call up."
+          },
+          "note": {
+            "type": "string",
+            "description": "Why, for the session's record; on a denial the model receives it as the tool's result. Optional. (Named 'note' rather than 'reason' because this server reserves 'reason' for the approval gate's own argument.)"
+          }
+        },
+        "required": ["id", "approvalId", "decision", "argsHash", "epoch"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Decide a Waiting Tool Call",
         "readOnlyHint": false,
         "destructiveHint": true,
         "idempotentHint": false,
@@ -998,6 +1161,120 @@ const toolsListJSON = `{
         "readOnlyHint": false,
         "destructiveHint": true,
         "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "session_recover",
+      "description": "Bring a deleted session-platform session back under its old id. Every committed snapshot (the 60-minute idle freeze or an explicit archive) leaves a record beside its archive, so a session that was deleted or lost its pod comes back as it was when it was last frozen: same id, name, workload type, model and plugins, restored into a new pod and returned 'active', ready for session_read and session_write. Work done after that last freeze is not recovered, and a session that was never frozen, or that disappeared before the platform began keeping these records, cannot be recovered (not found). When this server calls as a tenant, only that tenant's sessions can be recovered; any other id reads as not found. Refusals arrive distinguished: not found, 'still exists' when the id is a live session (nothing to recover), and unavailable when the platform cannot recover that workload type right now or no login slot is free. Requires SESSION_PLATFORM_ENDPOINT on the server. 'memoryMultiplier' (1, 2, 4 or 8) sets the memory tier of the recovered pod: the workload container's memory request/limit is the platform default (currently 512Mi/1Gi) times it; omitted, the session comes back at the tier its record holds. The session keeps the tier for later restores.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Id of the deleted session, as session_list or session_create reported it while it existed."
+          },
+          "memoryMultiplier": {
+            "type": "integer",
+            "enum": [1, 2, 4, 8],
+            "description": "Optional. Memory tier of the recovered pod: the workload container's memory request/limit is the platform default times this value. Omitted keeps the tier the session had. Kept for later restores."
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Recover Session",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "session_archive",
+      "description": "Archive a session-platform session now instead of waiting for the 60-minute idle freeze. The control plane writes the session's archive (files, conversation history and accumulated output, by workload type) and reclaims its pods, leaving the session 'snapshot': it keeps its id and its output, costs no pod, and comes back with session_restore. Processes running inside a shell session do not survive the freeze; its files and output do. A claude-code session first lets its running turn finish (up to about 5 minutes). Archiving an already-archived session returns it unchanged. The archive is also what session_recover restores from, so archiving before session_delete keeps the session recoverable up to this point. This call waits at most about 20 seconds: when the archive is committed by then it returns the session 'snapshot'; when it is not, it returns isError=false with 'pending': true and a 'message', and the control plane keeps archiving — poll session_list until the session's state turns 'snapshot' rather than calling session_archive again, and do not call session_restore on it meanwhile, since that would bring it back. Refusals arrive distinguished: an unknown id is a not-found error (nothing to retry); a conflict means another lifecycle operation holds the session and is worth retrying once it finishes; unavailable means this workload type cannot be archived right now. When this server calls as a tenant, only that tenant's sessions can be archived. Requires SESSION_PLATFORM_ENDPOINT on the server.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Session id, as reported by session_list or session_create."
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Archive Session",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "session_restore",
+      "description": "Bring an archived (snapshot) session-platform session back into a fresh pod, so session_read and session_write can use it again; they refuse an archived session rather than restoring it. The control plane recreates the session's pods and applies its archive (files, conversation history and accumulated output), and the session returns 'active' under the same id, with its output cursors still valid. An idle session is simply promoted, and an active one comes back unchanged. This call waits at most about 20 seconds: when the restore finishes by then it returns the session 'active' with its 'pod'; when it does not (a fresh pod pulling its image or waiting for a node, then the archive), it returns isError=false with 'pending': true and a 'message', and the control plane keeps restoring — poll session_list until the session's state turns 'active' rather than calling session_restore again. Refusals arrive distinguished: an unknown id is a not-found error (nothing to retry); a conflict means another lifecycle operation, possibly a restore already under way, holds the session and is worth retrying once it finishes; unavailable means the platform cannot restore that workload type, or has no free login slot for it, right now. When this server calls as a tenant, only that tenant's sessions can be restored. Requires SESSION_PLATFORM_ENDPOINT on the server. 'memoryMultiplier' (1, 2, 4 or 8) sets the memory tier of the restored pod: the workload container's memory request/limit is the platform default (currently 512Mi/1Gi) times it, and 1 returns it to the default; omitted keeps the session's tier. This is the only way to change the tier of an existing session, since only a restore starts a new pod: on a session that is not archived, asking for another tier is refused and nothing changes. The session keeps the tier for later restores.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Session id, as reported by session_list."
+          },
+          "memoryMultiplier": {
+            "type": "integer",
+            "enum": [1, 2, 4, 8],
+            "description": "Optional. Memory tier of the restored pod: the workload container's memory request/limit is the platform default times this value. Omitted keeps the session's tier. Applies only when an archived session is restored; on a live session another tier is refused."
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Restore Session",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "session_github_credentials_install",
+      "description": "Install a short-lived GitHub token (about one hour) for git and gh inside a 'claude-code' or 'codex-task' session-platform session, so that session's next turns can clone, push and open pull requests. The token is issued by that session's OWN pod — its K3s MCP sidecar calls github_app_installation_token with 'repositories' and 'permissions' exactly as given here — and written straight into that session's HOME: ~/.git-credentials (with a github.com credential helper in ~/.gitconfig) and gh's ~/.config/gh/hosts.yml. The token is never returned to you and never passes through this conversation: the result carries only expiresAt, repositorySelection, permissions, the files written, the session and the 'path' that served the call. Calling again replaces that session's github.com credentials, which is how to renew them after expiry. Like session_write it brings an idle session active; an archived (snapshot) session is refused, not restored — call session_restore first. Refusals arrive distinguished: an unknown id is a not-found error; another workload type (shell, codex-chat, minimax-code) or a malformed argument is an invalid-argument error; an API error naming 503 means that session's sidecar holds no K3s MCP token, and one naming 502 means the K3s MCP was asked and issued nothing — in both cases nothing was written. When this server calls as a tenant, only that tenant's sessions can be targeted. Requires SESSION_PLATFORM_ENDPOINT on the server.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Session id of the claude-code or codex-task session to install into, as reported by session_list or session_create."
+          },
+          "repositories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional repository names (without owner) to restrict the token to, as for github_app_installation_token. Omit for every repository the App is installed on."
+          },
+          "permissions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Optional map of permission name to access level (e.g. { \"contents\": \"write\", \"pull_requests\": \"write\" }), as for github_app_installation_token."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Install GitHub Credentials in Session",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
         "openWorldHint": true
       }
     },
@@ -1028,6 +1305,38 @@ const toolsListJSON = `{
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "pocket_aide_chat_presence_get",
+      "description": "Ask whether the person who registered this server as a caller in PocketAide (dlddu/pocket-aide) is looking at its chat screen right now. Use it to choose how to reach them: while they are present, an answer in the chat is read at once and a push would be redundant; while they are away, pocket_aide_notification_send is what actually reaches them. Presence comes from that screen's own polling — PocketAide counts the chat screen as present for 45 seconds after its last read — so it means 'the chat screen was open within the last 45 seconds', not 'the phone is unlocked'. Returns present (true while inside that window), last_seen_at (unix seconds of the last read, or null when PocketAide has not seen that screen at all — null means unknown, whereas present=false with a time means they were there and left) and ttl_seconds (the window, 45). Takes no arguments: the subject is fixed by that caller registration, and no other person's presence can be asked for. This tool only reads — it creates no approval request, sends no notification and does not disturb the owner. Uses the same PocketAide address and service account token as the approval gate (APPROVAL_GATE_URL).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Get PocketAide Chat Presence",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "pocket_aide_chat_diagnostics_get",
+      "description": "Read what PocketAide's chat screen (dlddu/pocket-aide) noticed about recent gestures on it, for the person who registered this server as a caller. This exists to chase one reported fault — a tap or a long press on a long AI answer does nothing, while the same gesture on a short one works — so the events say which layer of the screen saw the pointer, how far it travelled and whether a handler ran. Each event has at (unix milliseconds on the device), kind (pointer_down, pointer_up, pointer_cancel, selection_shown, selection_gone, link_handler, system_open, copy_handler), surface (list, bubble, text, link, chip) and, where they apply, bubble_height (le_1vp, 1_2vp, gt_2vp — the bubble against the list's viewport), travel (le_8dp, 8_24dp, gt_24dp), duration (le_200ms, 200_600ms, gt_600ms), reason (activity_not_found, security, other), streaming, scrolling, ok and target (a digest the phone computed, so the same address can be recognised across trials without the address being recorded). Read the chain: pointer_down on list and bubble but not text means the touch never reached the text; all three then pointer_cancel with gt_24dp means it reached it and was cancelled; link_handler with system_open ok=false means the link was pressed and the system would not open it. Also returns count and retention_seconds (PocketAide keeps these events for two hours and nothing longer). It carries no message text, no address, no clipboard and no credential — PocketAide refuses to store anything outside that vocabulary. Takes no arguments: the subject is fixed by the caller registration, no other person's or session's events can be asked for, and this is not a general log reader — it returns only that one buffer. This tool only reads — it creates no approval request, sends no notification and does not disturb the owner. Uses the same PocketAide address and service account token as the approval gate (APPROVAL_GATE_URL).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Get PocketAide Chat Diagnostics",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
         "openWorldHint": true
       }
     },

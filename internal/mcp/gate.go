@@ -191,12 +191,12 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).githubAppInstallationToken,
 	},
-	"github_commit_status_create": {
+	"github_commit_status_request": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
-			reason: "writes a GitHub commit status; reaches GitHub, never the apiserver",
+			reason: "files a commit status request in PocketAide for a human to approve; reaches no kubernetes resource",
 		}},
-		handle: (*Handler).githubCommitStatusCreate,
+		handle: (*Handler).githubCommitStatusRequest,
 	},
 	"pocket_aide_notification_send": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
@@ -204,6 +204,20 @@ var toolRegistry = map[string]toolEntry{
 			reason: "sends a push notification through PocketAide; reaches no kubernetes resource",
 		}},
 		handle: (*Handler).pocketAideNotificationSend,
+	},
+	"pocket_aide_chat_presence_get": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "reads whether the owner is on PocketAide's chat screen; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).pocketAideChatPresenceGet,
+	},
+	"pocket_aide_chat_diagnostics_get": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "reads the owner's recent PocketAide chat gesture events; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).pocketAideChatDiagnosticsGet,
 	},
 	"drop_token_issue": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
@@ -233,6 +247,20 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).opensearchDocumentDelete,
 	},
+	"db_query": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "reads a docstore SQL database; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).dbQuery,
+	},
+	"db_exec": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "writes a docstore SQL database; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).dbExec,
+	},
 	"session_create": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
@@ -247,6 +275,34 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).sessionDelete,
 	},
+	"session_recover": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "recovers a session through the session platform API; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).sessionRecover,
+	},
+	"session_github_credentials_install": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "has a session's own pod install a GitHub token through the session platform API; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).sessionGitHubCredentialsInstall,
+	},
+	"session_archive": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "archives a session through the session platform API; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).sessionArchive,
+	},
+	"session_restore": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "restores a session through the session platform API; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).sessionRestore,
+	},
 	"session_read": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
@@ -260,6 +316,20 @@ var toolRegistry = map[string]toolEntry{
 			reason: "writes through the session platform API; reaches no kubernetes resource",
 		}},
 		handle: (*Handler).sessionWrite,
+	},
+	"session_tool_approvals": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "lists a turn's waiting tool calls through the session platform API; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).sessionToolApprovals,
+	},
+	"session_tool_approval_decide": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "relays one decision through the session platform API; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).sessionToolApprovalDecide,
 	},
 
 	"aws_config_get": {

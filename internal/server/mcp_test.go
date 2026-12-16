@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -107,11 +108,15 @@ func TestToolsListIncludesAllTools(t *testing.T) {
 		"resource_delete_collection",
 		"resource_exec", "resource_attach", "resource_port_forward", "resource_proxy",
 		"dear_baby_reset_user", "github_app_installation_token",
-		"github_commit_status_create",
+		"github_commit_status_request",
 		"aws_config_get", "grafana_token",
 		"opensearch_search", "opensearch_document_put", "opensearch_document_delete",
-		"session_create", "session_list", "session_read", "session_write", "session_delete",
-		"pocket_aide_notification_send", "drop_token_issue",
+		"db_query", "db_exec",
+		"session_create", "session_list", "session_read", "session_write",
+		"session_tool_approvals", "session_tool_approval_decide", "session_delete",
+		"session_recover", "session_archive", "session_restore", "session_github_credentials_install",
+		"pocket_aide_notification_send", "pocket_aide_chat_presence_get",
+		"pocket_aide_chat_diagnostics_get", "drop_token_issue",
 	}
 	if len(tools) != len(want) {
 		t.Fatalf("len(tools) = %d, want %d", len(tools), len(want))
@@ -734,78 +739,6 @@ func TestToolsListAdvertisesGitHubToken(t *testing.T) {
 	}
 }
 
-func TestToolsListAdvertisesCommitStatus(t *testing.T) {
-	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), unavailableSessionPlatform())
-	tools := toolsList(t, app)
-	tool := findTool(t, tools, "github_commit_status_create")
-
-	props := at(t, tool, "inputSchema", "properties").(map[string]any)
-	for _, name := range []string{"repository", "sha", "state", "context", "description", "target_url"} {
-		if _, ok := props[name]; !ok {
-			t.Errorf("missing input property %q", name)
-		}
-	}
-	if _, ok := props["owner"]; ok {
-		t.Errorf("owner is the installation account and must not be an input")
-	}
-	for hint, want := range map[string]any{
-		"readOnlyHint":    false,
-		"destructiveHint": false,
-		"openWorldHint":   true,
-	} {
-		if got := at(t, tool, "annotations", hint); got != want {
-			t.Errorf("annotation %s = %v, want %v", hint, got, want)
-		}
-	}
-}
-
-func TestCommitStatusDispatches(t *testing.T) {
-	fake := &fakeGitHub{}
-	app := server.App(nil, unavailableK8s(), fake, unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), unavailableSessionPlatform())
-
-	sha := "0123456789abcdef0123456789abcdef01234567"
-	body := callTool(t, app, 73, "github_commit_status_create", map[string]any{
-		"repository": "homelab-k3s-mcp",
-		"sha":        sha,
-		"state":      "success",
-		"context":    "homelab-k3s-mcp/e2e",
-	})
-	if at(t, body, "result", "isError") != false {
-		t.Fatalf("isError = %v", at(t, body, "result", "isError"))
-	}
-	if got := at(t, body, "result", "structuredContent", "sha"); got != sha {
-		t.Errorf("structuredContent sha = %v, want %v", got, sha)
-	}
-	if len(fake.statuses) != 1 {
-		t.Fatalf("service saw %d calls, want 1", len(fake.statuses))
-	}
-	if in := fake.statuses[0]; in.Repository != "homelab-k3s-mcp" || in.State != "success" ||
-		in.Context != "homelab-k3s-mcp/e2e" || in.SHA != sha {
-		t.Errorf("service input = %+v, want the arguments as sent", in)
-	}
-}
-
-// TestCommitStatusRefusesNonStringArgument keeps a typo from being forwarded as
-// an empty field and refused deep in the client, where the message would blame
-// the value rather than its type.
-func TestCommitStatusRefusesNonStringArgument(t *testing.T) {
-	fake := &fakeGitHub{}
-	app := server.App(nil, unavailableK8s(), fake, unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), unavailableSessionPlatform())
-
-	body := callTool(t, app, 74, "github_commit_status_create", map[string]any{
-		"repository": "homelab-k3s-mcp",
-		"sha":        123,
-		"state":      "success",
-		"context":    "homelab-k3s-mcp/e2e",
-	})
-	if _, ok := body["error"]; !ok {
-		t.Fatalf("body = %v, want a JSON-RPC error", body)
-	}
-	if len(fake.statuses) != 0 {
-		t.Errorf("service saw %d calls, want 0", len(fake.statuses))
-	}
-}
-
 func TestGitHubTokenDispatchesWithDefaults(t *testing.T) {
 	fake := &fakeGitHub{response: func() (*github.InstallationToken, error) {
 		return &github.InstallationToken{
@@ -1006,6 +939,8 @@ func TestGrafanaTokenDispatchesEnvResource(t *testing.T) {
 			MetricsUser: "123456",
 			LogsURL:     "https://logs-prod-99.grafana.net",
 			LogsUser:    "654321",
+			TracesURL:   "https://tempo-prod-99.grafana.net",
+			TracesUser:  "777777",
 		}, nil
 	}}
 	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), fake, unavailableOpenSearch(), unavailableSessionPlatform())
@@ -1035,6 +970,8 @@ func TestGrafanaTokenDispatchesEnvResource(t *testing.T) {
 		"GRAFANA_METRICS_USER=123456",
 		"GRAFANA_LOGS_URL=https://logs-prod-99.grafana.net",
 		"GRAFANA_LOGS_USER=654321",
+		"GRAFANA_TRACES_URL=https://tempo-prod-99.grafana.net",
+		"GRAFANA_TRACES_USER=777777",
 		"GRAFANA_TOKEN=glc_short_lived",
 	} {
 		if !strings.Contains(text, want) {
@@ -1437,9 +1374,9 @@ func TestSessionReadReturnsPayloadCursorAndBranch(t *testing.T) {
 				Pod: "session-" + id, CreatedAt: "2026-08-30T09:30:00Z",
 				LastAccess: "2026-09-04T00:00:00Z",
 			},
-			Path: "snapshot->restore->read",
+			Path: "idle->active->read",
 			// An absolute cursor, not len(payload): the two differ here on purpose.
-			Payload:    "restored output\n",
+			Payload:    "parked output\n",
 			NextOffset: 1024,
 		}, nil
 	}}
@@ -1449,14 +1386,14 @@ func TestSessionReadReturnsPayloadCursorAndBranch(t *testing.T) {
 	if at(t, body, "result", "isError") != false {
 		t.Fatalf("isError = %v", at(t, body, "result", "isError"))
 	}
-	if at(t, body, "result", "structuredContent", "payload") != "restored output\n" {
+	if at(t, body, "result", "structuredContent", "payload") != "parked output\n" {
 		t.Fatalf("payload = %v", at(t, body, "result", "structuredContent", "payload"))
 	}
 	if fmt.Sprint(at(t, body, "result", "structuredContent", "nextOffset")) != "1024" {
 		t.Fatalf("nextOffset = %v, want the server-issued cursor passed through verbatim",
 			at(t, body, "result", "structuredContent", "nextOffset"))
 	}
-	if at(t, body, "result", "structuredContent", "path") != "snapshot->restore->read" {
+	if at(t, body, "result", "structuredContent", "path") != "idle->active->read" {
 		t.Fatalf("path = %v", at(t, body, "result", "structuredContent", "path"))
 	}
 	if at(t, body, "result", "structuredContent", "session", "state") != "active" {
@@ -1603,6 +1540,12 @@ func TestToolsListAdvertisesSessionWrite(t *testing.T) {
 	if _, ok := props["payload"]; !ok {
 		t.Fatalf("inputSchema is missing payload: %v", props)
 	}
+	if at(t, write, "inputSchema", "properties", "toolApprovals", "type") != "boolean" {
+		t.Fatalf("toolApprovals must be a boolean: %v", props)
+	}
+	if _, ok := props["permissionMode"]; ok {
+		t.Fatalf("permissionMode was withdrawn upstream and must not be offered: %v", props)
+	}
 	required, _ := at(t, write, "inputSchema", "required").([]any)
 	if len(required) != 2 || !contains([]string{fmt.Sprint(required[0]), fmt.Sprint(required[1])}, "id") ||
 		!contains([]string{fmt.Sprint(required[0]), fmt.Sprint(required[1])}, "payload") {
@@ -1626,7 +1569,7 @@ func TestSessionWriteReturnsBranchAndSession(t *testing.T) {
 				Pod: "pod-91ab", CreatedAt: "2026-08-30T09:30:00Z",
 				LastAccess: "2026-09-04T00:00:00Z",
 			},
-			Path: "snapshot->restore->write",
+			Path: "idle->active->write",
 		}, nil
 	}}
 	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), fake)
@@ -1635,7 +1578,7 @@ func TestSessionWriteReturnsBranchAndSession(t *testing.T) {
 	if at(t, body, "result", "isError") != false {
 		t.Fatalf("isError = %v", at(t, body, "result", "isError"))
 	}
-	if at(t, body, "result", "structuredContent", "path") != "snapshot->restore->write" {
+	if at(t, body, "result", "structuredContent", "path") != "idle->active->write" {
 		t.Fatalf("path = %v", at(t, body, "result", "structuredContent", "path"))
 	}
 	if at(t, body, "result", "structuredContent", "session", "state") != "active" {
@@ -1655,6 +1598,34 @@ func TestSessionWriteReturnsBranchAndSession(t *testing.T) {
 	}
 }
 
+// session-platform AC-E2 through this tool: the turn's choice reaches the
+// control plane as given, and a write that does not ask for it carries none.
+func TestSessionWritePassesToolApprovalsThrough(t *testing.T) {
+	fake := &fakeSessionPlatform{}
+	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), fake)
+
+	for i, args := range []map[string]any{
+		{"id": "s-3", "payload": "edit it", "toolApprovals": true},
+		{"id": "s-3", "payload": "plain"},
+		{"id": "s-3", "payload": "null ask", "toolApprovals": nil},
+		{"id": "s-3", "payload": "explicit false", "toolApprovals": false},
+	} {
+		body := callTool(t, app, 200+i, "session_write", args)
+		if at(t, body, "result", "isError") != false {
+			t.Fatalf("call %d isError = %v", i, at(t, body, "result", "isError"))
+		}
+	}
+	want := []bool{true, false, false, false}
+	if len(fake.writeCalls) != len(want) {
+		t.Fatalf("writeCalls = %+v, want %d", fake.writeCalls, len(want))
+	}
+	for i, call := range fake.writeCalls {
+		if call.toolApprovals != want[i] {
+			t.Fatalf("writeCalls[%d].toolApprovals = %v, want %v", i, call.toolApprovals, want[i])
+		}
+	}
+}
+
 // Each refusal is a JSON-RPC invalid-params error rather than a tool error, and
 // — the part that matters for a destructive tool — none of them reaches the
 // control plane, so a malformed call cannot restore a snapshot as a side effect.
@@ -1669,6 +1640,9 @@ func TestSessionWriteRejectsBadArguments(t *testing.T) {
 		{name: "null payload", args: map[string]any{"id": "s-1", "payload": nil}, want: "payload is required"},
 		{name: "numeric payload", args: map[string]any{"id": "s-1", "payload": 12}, want: "payload must be a string"},
 		{name: "object payload", args: map[string]any{"id": "s-1", "payload": map[string]any{}}, want: "payload must be a string"},
+		// Anything but a bool is a mistake, not an ask the turn runs without.
+		{name: "string tool approvals", args: map[string]any{"id": "s-1", "payload": "x", "toolApprovals": "true"}, want: "toolApprovals must be a boolean"},
+		{name: "numeric tool approvals", args: map[string]any{"id": "s-1", "payload": "x", "toolApprovals": 1}, want: "toolApprovals must be a boolean"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeSessionPlatform{}
@@ -1690,7 +1664,13 @@ func TestSessionWriteSurfacesRefusalsDistinctly(t *testing.T) {
 	const sameReason = "refused"
 
 	var status int
-	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The tool's passive look at the session before writing finds it
+		// active; the refusal under test is the write's own.
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"id":"s-1","state":"active","pod":"session-s-1"}`))
+			return
+		}
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(`{"error":"` + sameReason + `"}`))
 	}))
@@ -1768,10 +1748,22 @@ func TestToolsListAdvertisesSessionCreate(t *testing.T) {
 	create := findTool(t, toolsList(t, app), "session_create")
 
 	props := at(t, create, "inputSchema", "properties").(map[string]any)
-	for _, key := range []string{"name", "workloadType", "model"} {
+	for _, key := range []string{"name", "workloadType", "model", "plugins", "memoryMultiplier"} {
 		if _, ok := props[key]; !ok {
 			t.Fatalf("inputSchema is missing %s: %v", key, props)
 		}
+	}
+	if typ := at(t, create, "inputSchema", "properties", "plugins", "type"); typ != "array" {
+		t.Fatalf("plugins type = %v, want array", typ)
+	}
+	if typ := at(t, create, "inputSchema", "properties", "plugins", "items", "type"); typ != "string" {
+		t.Fatalf("plugins items type = %v, want string", typ)
+	}
+	if typ := at(t, create, "inputSchema", "properties", "memoryMultiplier", "type"); typ != "integer" {
+		t.Fatalf("memoryMultiplier type = %v, want integer", typ)
+	}
+	if enum := at(t, create, "inputSchema", "properties", "memoryMultiplier", "enum"); !reflect.DeepEqual(enum, []any{float64(1), float64(2), float64(4), float64(8)}) {
+		t.Fatalf("memoryMultiplier enum = %v, want [1 2 4 8]", enum)
 	}
 	required, _ := at(t, create, "inputSchema", "required").([]any)
 	if len(required) != 1 || required[0] != "name" {
@@ -1812,7 +1804,60 @@ func TestSessionCreateReturnsTheActiveSession(t *testing.T) {
 	}
 
 	want := sessionplatform.CreateRequest{Name: "agent", WorkloadType: "claude-code", Model: "sonnet"}
-	if len(fake.createCalls) != 1 || fake.createCalls[0] != want {
+	if len(fake.createCalls) != 1 || !reflect.DeepEqual(fake.createCalls[0], want) {
+		t.Fatalf("createCalls = %+v, want one %+v", fake.createCalls, want)
+	}
+}
+
+// session-platform AC-L1 through this tool: the selection reaches the control
+// plane as given and the created session reports it back.
+func TestSessionCreatePassesPluginsThrough(t *testing.T) {
+	fake := &fakeSessionPlatform{createResponse: func(req sessionplatform.CreateRequest) (*sessionplatform.Session, error) {
+		return &sessionplatform.Session{
+			ID: "s-10", Name: req.Name, WorkloadType: "claude-code", State: "active", Pod: "session-s-10",
+			Plugins: req.Plugins, CreatedAt: "2026-11-07T00:00:00Z", LastAccess: "2026-11-07T00:00:00Z",
+		}, nil
+	}}
+	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), fake)
+
+	body := callTool(t, app, 194, "session_create", map[string]any{
+		"name": "agent", "workloadType": "claude-code", "plugins": []any{"session-platform", "development"},
+	})
+	if at(t, body, "result", "isError") != false {
+		t.Fatalf("isError = %v", at(t, body, "result", "isError"))
+	}
+	got, _ := at(t, body, "result", "structuredContent", "session", "plugins").([]any)
+	if len(got) != 2 || got[0] != "session-platform" || got[1] != "development" {
+		t.Fatalf("session.plugins = %v, want [session-platform development]", got)
+	}
+	want := sessionplatform.CreateRequest{Name: "agent", WorkloadType: "claude-code", Plugins: []string{"session-platform", "development"}}
+	if len(fake.createCalls) != 1 || !reflect.DeepEqual(fake.createCalls[0], want) {
+		t.Fatalf("createCalls = %+v, want one %+v", fake.createCalls, want)
+	}
+}
+
+// session-platform `memoryMultiplier` through this tool: the tier reaches the
+// control plane as given and the created session reports it back.
+func TestSessionCreatePassesMemoryMultiplierThrough(t *testing.T) {
+	fake := &fakeSessionPlatform{createResponse: func(req sessionplatform.CreateRequest) (*sessionplatform.Session, error) {
+		return &sessionplatform.Session{
+			ID: "s-11", Name: req.Name, WorkloadType: "claude-code", State: "active", Pod: "session-s-11",
+			MemoryMultiplier: req.MemoryMultiplier, CreatedAt: "2026-11-09T00:00:00Z", LastAccess: "2026-11-09T00:00:00Z",
+		}, nil
+	}}
+	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), fake)
+
+	body := callTool(t, app, 195, "session_create", map[string]any{
+		"name": "agent", "workloadType": "claude-code", "memoryMultiplier": 4,
+	})
+	if at(t, body, "result", "isError") != false {
+		t.Fatalf("isError = %v", at(t, body, "result", "isError"))
+	}
+	if got := at(t, body, "result", "structuredContent", "session", "memoryMultiplier"); got != float64(4) {
+		t.Fatalf("session.memoryMultiplier = %v, want 4", got)
+	}
+	want := sessionplatform.CreateRequest{Name: "agent", WorkloadType: "claude-code", MemoryMultiplier: 4}
+	if len(fake.createCalls) != 1 || !reflect.DeepEqual(fake.createCalls[0], want) {
 		t.Fatalf("createCalls = %+v, want one %+v", fake.createCalls, want)
 	}
 }
@@ -1828,6 +1873,13 @@ func TestSessionCreateRejectsBadArguments(t *testing.T) {
 		{name: "numeric name", args: map[string]any{"name": 7}, want: "name must be a string"},
 		{name: "numeric workload", args: map[string]any{"name": "x", "workloadType": 7}, want: "workloadType must be a string"},
 		{name: "numeric model", args: map[string]any{"name": "x", "model": 3}, want: "model must be a string"},
+		// An empty list would vanish under omitempty and silently mean "type default".
+		{name: "empty plugins", args: map[string]any{"name": "x", "workloadType": "claude-code", "plugins": []any{}}, want: "plugins must be a non-empty array"},
+		{name: "string plugins", args: map[string]any{"name": "x", "workloadType": "claude-code", "plugins": "development"}, want: "plugins must be a non-empty array"},
+		{name: "numeric plugin", args: map[string]any{"name": "x", "workloadType": "claude-code", "plugins": []any{"development", 7}}, want: "plugins must be a non-empty array"},
+		{name: "string memoryMultiplier", args: map[string]any{"name": "x", "memoryMultiplier": "4"}, want: "memoryMultiplier must be one of 1, 2, 4, 8"},
+		{name: "unknown memoryMultiplier", args: map[string]any{"name": "x", "memoryMultiplier": 3}, want: "memoryMultiplier must be one of 1, 2, 4, 8"},
+		{name: "fractional memoryMultiplier", args: map[string]any{"name": "x", "memoryMultiplier": 2.5}, want: "memoryMultiplier must be one of 1, 2, 4, 8"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeSessionPlatform{}
@@ -1981,5 +2033,118 @@ func TestSessionDeleteUnavailableReturnsToolError(t *testing.T) {
 	survivor := callTool(t, app, 199, "ping", map[string]any{})
 	if at(t, survivor, "result", "content", 0, "text") != "pong" {
 		t.Fatalf("ping did not survive the refusal: %v", survivor)
+	}
+}
+
+func TestToolsListAdvertisesSessionRecover(t *testing.T) {
+	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), unavailableSessionPlatform())
+	rec := findTool(t, toolsList(t, app), "session_recover")
+
+	required, _ := at(t, rec, "inputSchema", "required").([]any)
+	if len(required) != 1 || required[0] != "id" {
+		t.Fatalf("required = %v, want [id]", required)
+	}
+	if at(t, rec, "annotations", "title") != "Recover Session" ||
+		at(t, rec, "annotations", "readOnlyHint") != false ||
+		at(t, rec, "annotations", "destructiveHint") != false ||
+		at(t, rec, "annotations", "idempotentHint") != false ||
+		at(t, rec, "annotations", "openWorldHint") != true {
+		t.Fatalf("annotations = %v", rec["annotations"])
+	}
+}
+
+func TestSessionRecoverReturnsTheRecoveredSession(t *testing.T) {
+	fake := &fakeSessionPlatform{}
+	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), fake)
+
+	body := callTool(t, app, 300, "session_recover", map[string]any{"id": "s-gone"})
+	if at(t, body, "result", "isError") != false ||
+		at(t, body, "result", "structuredContent", "session", "id") != "s-gone" ||
+		at(t, body, "result", "structuredContent", "session", "state") != "active" {
+		t.Fatalf("result = %v", at(t, body, "result"))
+	}
+	if len(fake.recoverCalls) != 1 || fake.recoverCalls[0] != "s-gone" {
+		t.Fatalf("recoverCalls = %v, want [s-gone]", fake.recoverCalls)
+	}
+	if len(fake.createCalls) != 0 || fake.listCalls != 0 || len(fake.readCalls) != 0 || len(fake.writeCalls) != 0 {
+		t.Fatalf("recover touched other endpoints: create=%v list=%d read=%v write=%v",
+			fake.createCalls, fake.listCalls, fake.readCalls, fake.writeCalls)
+	}
+}
+
+func TestSessionRecoverRejectsBadArguments(t *testing.T) {
+	for _, args := range []map[string]any{{}, {"id": ""}, {"id": 9}} {
+		fake := &fakeSessionPlatform{}
+		app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), fake)
+
+		body := callTool(t, app, 301, "session_recover", args)
+		message, _ := at(t, body, "error", "message").(string)
+		if !strings.Contains(message, "id is required") {
+			t.Fatalf("args %v: error message = %q", args, message)
+		}
+		if len(fake.recoverCalls) != 0 {
+			t.Fatalf("args %v: recoverCalls = %v, want none", args, fake.recoverCalls)
+		}
+	}
+}
+
+func TestSessionRecoverSurfacesRefusalsDistinctly(t *testing.T) {
+	var status int
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"error":"refused"}`))
+	}))
+	defer control.Close()
+
+	t.Setenv("SESSION_PLATFORM_ENDPOINT", control.URL)
+	client, err := sessionplatform.FromEnv()
+	if err != nil || client == nil {
+		t.Fatalf("FromEnv() = (%v, %v), want a client", client, err)
+	}
+	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), client)
+
+	texts := map[int]string{}
+	for _, code := range []int{http.StatusNotFound, http.StatusConflict, http.StatusServiceUnavailable} {
+		status = code
+		body := callTool(t, app, 302, "session_recover", map[string]any{"id": "s-1"})
+		if at(t, body, "result", "isError") != true {
+			t.Fatalf("status %d: isError = %v", code, at(t, body, "result", "isError"))
+		}
+		texts[code], _ = at(t, body, "result", "content", 0, "text").(string)
+	}
+	if !strings.Contains(texts[http.StatusNotFound], "not found") ||
+		strings.Contains(texts[http.StatusNotFound], "retry") {
+		t.Fatalf("not found text = %q", texts[http.StatusNotFound])
+	}
+	if !strings.Contains(texts[http.StatusConflict], "still exists") ||
+		strings.Contains(texts[http.StatusConflict], "retry") {
+		t.Fatalf("still-exists text = %q", texts[http.StatusConflict])
+	}
+	if !strings.Contains(texts[http.StatusServiceUnavailable], "unavailable") {
+		t.Fatalf("unavailable text = %q", texts[http.StatusServiceUnavailable])
+	}
+}
+
+func TestSessionRecoverUnavailableReturnsToolError(t *testing.T) {
+	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), unavailableSessionPlatform())
+
+	body := callTool(t, app, 303, "session_recover", map[string]any{"id": "s-1"})
+	text, _ := at(t, body, "result", "content", 0, "text").(string)
+	if at(t, body, "result", "isError") != true || !strings.Contains(text, "session platform unavailable") {
+		t.Fatalf("result = %v", at(t, body, "result"))
+	}
+
+	survivor := callTool(t, app, 304, "ping", map[string]any{})
+	if at(t, survivor, "result", "content", 0, "text") != "pong" {
+		t.Fatalf("ping did not survive the refusal: %v", survivor)
+	}
+}
+
+func TestGrafanaTokenOmitsTracesWhenNotConfigured(t *testing.T) {
+	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), &fakeGrafana{}, unavailableOpenSearch(), unavailableSessionPlatform())
+	body := callTool(t, app, 112, "grafana_token", map[string]any{})
+	text := at(t, body, "result", "content", 0).(map[string]any)["resource"].(map[string]any)["text"].(string)
+	if strings.Contains(text, "GRAFANA_TRACES_") || !strings.Contains(text, "GRAFANA_LOGS_USER=222222") {
+		t.Fatalf("text = %s", text)
 	}
 }

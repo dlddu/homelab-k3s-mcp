@@ -97,7 +97,7 @@ func main() {
 	app := server.App(authCfg, k8sSvc, ghSvc, awsSvc, grafanaSvc, osSvc, sessionSvc,
 		mcp.WithGate(gate, gatedKinds), mcp.WithGateReader(gateReader),
 		mcp.WithGateCollectionReader(gateCollectionReader), mcp.WithEventSink(sink),
-		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc))
+		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc), mcp.WithSQL(osSvc))
 	srv := &http.Server{
 		Addr:    addr,
 		Handler: telemetry.Handler(app, "/healthz", "/readyz"),
@@ -213,18 +213,23 @@ func buildAWSService(ctx context.Context) awsconfig.Service {
 	return client
 }
 
-func buildOpenSearchService(ctx context.Context) opensearch.Service {
+func buildOpenSearchService(ctx context.Context) openSearchBackend {
 	client, err := opensearch.FromEnv(ctx)
 	if err != nil {
 		slog.Error("failed to initialize opensearch client; tools will return errors", "error", err)
 		return opensearch.NewUnavailable(err.Error())
 	}
 	if client == nil {
-		slog.Warn("OPENSEARCH_ENDPOINT not set: opensearch tools will return errors")
+		slog.Warn("OPENSEARCH_ENDPOINT not set: opensearch_* and db_* tools will return errors")
 		return opensearch.NewUnavailable("")
 	}
 	slog.Info("opensearch integration loaded", "auth", client.AuthMode())
 	return client
+}
+
+type openSearchBackend interface {
+	opensearch.Service
+	opensearch.SQLService
 }
 
 func buildSessionPlatformService() sessionplatform.Service {
@@ -234,7 +239,7 @@ func buildSessionPlatformService() sessionplatform.Service {
 		return sessionplatform.NewUnavailable(err.Error())
 	}
 	if client == nil {
-		slog.Warn("SESSION_PLATFORM_ENDPOINT not set: session_create, session_list, session_read, session_write and session_delete tools will return errors")
+		slog.Warn("SESSION_PLATFORM_ENDPOINT not set: session_create, session_list, session_read, session_write, session_delete, session_recover, session_archive, session_restore and session_github_credentials_install tools will return errors")
 		return sessionplatform.NewUnavailable("")
 	}
 	slog.Info("session platform integration loaded")
@@ -244,11 +249,11 @@ func buildSessionPlatformService() sessionplatform.Service {
 func buildPocketAideService() pocketaide.Service {
 	client, err := pocketaide.FromEnv()
 	if err != nil {
-		slog.Error("failed to initialize pocket-aide client; pocket_aide_notification_send will return errors", "error", err)
+		slog.Error("failed to initialize pocket-aide client; pocket_aide_notification_send, pocket_aide_chat_presence_get, pocket_aide_chat_diagnostics_get and github_commit_status_request will return errors", "error", err)
 		return pocketaide.NewUnavailable(err.Error())
 	}
 	if client == nil {
-		slog.Warn("APPROVAL_GATE_URL not set: pocket_aide_notification_send tool will return errors")
+		slog.Warn("APPROVAL_GATE_URL not set: pocket_aide_notification_send, pocket_aide_chat_presence_get, pocket_aide_chat_diagnostics_get and github_commit_status_request tools will return errors")
 		return pocketaide.NewUnavailable("")
 	}
 	slog.Info("pocket-aide notifications enabled")

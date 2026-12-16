@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -73,7 +74,7 @@ func TestListSessionsReturnsAllSessions(t *testing.T) {
 		},
 	}
 	for i := range want {
-		if sessions[i] != want[i] {
+		if !reflect.DeepEqual(sessions[i], want[i]) {
 			t.Fatalf("sessions[%d] = %+v, want %+v", i, sessions[i], want[i])
 		}
 	}
@@ -281,7 +282,7 @@ func newReadStub(t *testing.T, output string) (*Client, *readStub) {
 func TestReadFullThenIncremental(t *testing.T) {
 	c, st := newReadStub(t, "hello\n")
 
-	full, err := c.ReadSession(context.Background(), "s-1", 0)
+	full, err := c.ReadSession(context.Background(), "s-1", ReadRequest{})
 	if err != nil {
 		t.Fatalf("ReadSession(0): %v", err)
 	}
@@ -292,7 +293,7 @@ func TestReadFullThenIncremental(t *testing.T) {
 		t.Fatalf("nextOffset = %d, want 6", full.NextOffset)
 	}
 
-	empty, err := c.ReadSession(context.Background(), "s-1", full.NextOffset)
+	empty, err := c.ReadSession(context.Background(), "s-1", ReadRequest{Offset: full.NextOffset})
 	if err != nil {
 		t.Fatalf("ReadSession(nextOffset): %v", err)
 	}
@@ -304,7 +305,7 @@ func TestReadFullThenIncremental(t *testing.T) {
 	}
 
 	st.output = append(st.output, []byte("world\n")...)
-	incr, err := c.ReadSession(context.Background(), "s-1", full.NextOffset)
+	incr, err := c.ReadSession(context.Background(), "s-1", ReadRequest{Offset: full.NextOffset})
 	if err != nil {
 		t.Fatalf("ReadSession after new output: %v", err)
 	}
@@ -319,12 +320,12 @@ func TestReadFullThenIncremental(t *testing.T) {
 func TestReadIsNonDestructive(t *testing.T) {
 	c, _ := newReadStub(t, "line one\nline two\n")
 
-	first, err := c.ReadSession(context.Background(), "s-1", 0)
+	first, err := c.ReadSession(context.Background(), "s-1", ReadRequest{})
 	if err != nil {
 		t.Fatalf("ReadSession: %v", err)
 	}
 	for i := 0; i < 3; i++ {
-		again, err := c.ReadSession(context.Background(), "s-1", 0)
+		again, err := c.ReadSession(context.Background(), "s-1", ReadRequest{})
 		if err != nil {
 			t.Fatalf("ReadSession #%d: %v", i+2, err)
 		}
@@ -342,7 +343,7 @@ func TestReadIsNonDestructive(t *testing.T) {
 func TestReadRejectsNegativeOffset(t *testing.T) {
 	c, st := newReadStub(t, "hello\n")
 
-	_, err := c.ReadSession(context.Background(), "s-1", -1)
+	_, err := c.ReadSession(context.Background(), "s-1", ReadRequest{Offset: -1})
 	if err == nil {
 		t.Fatalf("ReadSession(-1) succeeded, want an invalid argument error")
 	}
@@ -357,7 +358,7 @@ func TestReadRejectsNegativeOffset(t *testing.T) {
 		t.Fatalf("requests = %+v, want none: a rejected cursor must not reach the control plane", st.seen)
 	}
 
-	if _, err := c.ReadSession(context.Background(), "", 0); err == nil {
+	if _, err := c.ReadSession(context.Background(), "", ReadRequest{}); err == nil {
 		t.Fatalf("ReadSession with an empty id succeeded")
 	}
 	if len(st.seen) != 0 {
@@ -368,7 +369,7 @@ func TestReadRejectsNegativeOffset(t *testing.T) {
 func TestReadNotFound(t *testing.T) {
 	c, st := newReadStub(t, "hello\n")
 
-	_, err := c.ReadSession(context.Background(), "s-missing", 0)
+	_, err := c.ReadSession(context.Background(), "s-missing", ReadRequest{})
 	if err == nil {
 		t.Fatalf("ReadSession on an unknown id succeeded, want a not found error")
 	}
@@ -381,7 +382,7 @@ func TestReadNotFound(t *testing.T) {
 		t.Fatalf("error = %q, want the control plane's reason carried through", err.Error())
 	}
 
-	_, invalidErr := c.ReadSession(context.Background(), "s-1", -1)
+	_, invalidErr := c.ReadSession(context.Background(), "s-1", ReadRequest{Offset: -1})
 	if invalidErr.Error() == err.Error() {
 		t.Fatalf("a bad cursor and a missing session produced the same error %q", err.Error())
 	}
@@ -407,7 +408,7 @@ func TestReadDisclosesStateBranch(t *testing.T) {
 			sess.State = tc.start
 			st.sessions["s-1"] = sess
 
-			got, err := c.ReadSession(context.Background(), "s-1", 0)
+			got, err := c.ReadSession(context.Background(), "s-1", ReadRequest{})
 			if err != nil {
 				t.Fatalf("ReadSession: %v", err)
 			}
@@ -432,7 +433,7 @@ func TestReadSurfacesControlPlaneError(t *testing.T) {
 	defer srv.Close()
 
 	c := &Client{endpoint: srv.URL, userAgent: "homelab-k3s-mcp/test", http: srv.Client()}
-	_, err := c.ReadSession(context.Background(), "s-1", 0)
+	_, err := c.ReadSession(context.Background(), "s-1", ReadRequest{})
 	var e *Error
 	if !errors.As(err, &e) || e.kind != kindAPI {
 		t.Fatalf("error = %v, want a kindAPI *Error", err)
@@ -442,7 +443,7 @@ func TestReadSurfacesControlPlaneError(t *testing.T) {
 func TestReadUsesThePerSessionEndpoint(t *testing.T) {
 	c, st := newReadStub(t, "hello\n")
 
-	if _, err := c.ReadSession(context.Background(), "s-1", 0); err != nil {
+	if _, err := c.ReadSession(context.Background(), "s-1", ReadRequest{}); err != nil {
 		t.Fatalf("ReadSession: %v", err)
 	}
 	if len(st.seen) != 1 {
@@ -454,7 +455,7 @@ func TestReadUsesThePerSessionEndpoint(t *testing.T) {
 }
 
 func TestUnavailableRefusesRead(t *testing.T) {
-	result, err := NewUnavailable("").ReadSession(context.Background(), "s-1", 0)
+	result, err := NewUnavailable("").ReadSession(context.Background(), "s-1", ReadRequest{})
 	if result != nil {
 		t.Fatalf("result = %+v, want nil", result)
 	}
@@ -570,7 +571,7 @@ func newWriteStub(t *testing.T, output string) (*Client, *writeStub) {
 func TestWriteThenReadRecoversOutput(t *testing.T) {
 	c, st := newWriteStub(t, "banner\n")
 
-	before, err := c.ReadSession(context.Background(), "s-1", 0)
+	before, err := c.ReadSession(context.Background(), "s-1", ReadRequest{})
 	if err != nil {
 		t.Fatalf("ReadSession before write: %v", err)
 	}
@@ -581,7 +582,7 @@ func TestWriteThenReadRecoversOutput(t *testing.T) {
 	// Deliberately multi-byte: byte length (10) and rune count (8) differ, so a
 	// stub or client that measured the wrong one would show up here.
 	const payload = "echo 안녕\n"
-	written, err := c.WriteSession(context.Background(), "s-1", payload)
+	written, err := c.WriteSession(context.Background(), "s-1", payload, WriteOptions{})
 	if err != nil {
 		t.Fatalf("WriteSession: %v", err)
 	}
@@ -592,7 +593,7 @@ func TestWriteThenReadRecoversOutput(t *testing.T) {
 		t.Fatalf("payloads = %q, want exactly %q delivered verbatim", st.payloads, payload)
 	}
 
-	after, err := c.ReadSession(context.Background(), "s-1", before.NextOffset)
+	after, err := c.ReadSession(context.Background(), "s-1", ReadRequest{Offset: before.NextOffset})
 	if err != nil {
 		t.Fatalf("ReadSession after write: %v", err)
 	}
@@ -622,7 +623,7 @@ func TestWriteDisclosesStateBranch(t *testing.T) {
 			sess.State = tc.start
 			st.sessions["s-1"] = sess
 
-			got, err := c.WriteSession(context.Background(), "s-1", "ls\n")
+			got, err := c.WriteSession(context.Background(), "s-1", "ls\n", WriteOptions{})
 			if err != nil {
 				t.Fatalf("WriteSession: %v", err)
 			}
@@ -663,7 +664,7 @@ func TestWriteMapsControlPlaneRefusals(t *testing.T) {
 			st.refuseWriteStatus = tc.status
 			st.refuseWriteBody = `{"error":"` + tc.reason + `"}`
 
-			_, err := c.WriteSession(context.Background(), "s-1", "ls\n")
+			_, err := c.WriteSession(context.Background(), "s-1", "ls\n", WriteOptions{})
 			if err == nil {
 				t.Fatalf("WriteSession succeeded, want a %d refusal", tc.status)
 			}
@@ -683,7 +684,7 @@ func TestWriteMapsControlPlaneRefusals(t *testing.T) {
 				t.Fatalf("error = %q, want a permanent refusal to say so", err.Error())
 			}
 
-			back, readErr := c.ReadSession(context.Background(), "s-1", 0)
+			back, readErr := c.ReadSession(context.Background(), "s-1", ReadRequest{})
 			if readErr != nil {
 				t.Fatalf("ReadSession after a refused write: %v", readErr)
 			}
@@ -710,7 +711,7 @@ func TestWriteRefusalsAreDistinctWithoutTheControlPlanesProse(t *testing.T) {
 		st.refuseWriteStatus = tc.status
 		st.refuseWriteBody = `{"error":"` + sameReason + `"}`
 
-		_, err := c.WriteSession(context.Background(), "s-1", "ls\n")
+		_, err := c.WriteSession(context.Background(), "s-1", "ls\n", WriteOptions{})
 		if err == nil {
 			t.Fatalf("%s: WriteSession succeeded, want a %d refusal", tc.name, tc.status)
 		}
@@ -734,7 +735,7 @@ func TestWriteRefusalsAreDistinctWithoutTheControlPlanesProse(t *testing.T) {
 func TestWriteRejectsEmptyIDBeforeTheWire(t *testing.T) {
 	c, st := newWriteStub(t, "banner\n")
 
-	_, err := c.WriteSession(context.Background(), "", "ls\n")
+	_, err := c.WriteSession(context.Background(), "", "ls\n", WriteOptions{})
 	if err == nil {
 		t.Fatalf("WriteSession with an empty id succeeded, want an invalid argument error")
 	}
@@ -753,7 +754,7 @@ func TestWriteRejectsEmptyIDBeforeTheWire(t *testing.T) {
 func TestWriteUsesThePerSessionEndpoint(t *testing.T) {
 	c, st := newWriteStub(t, "banner\n")
 
-	if _, err := c.WriteSession(context.Background(), "s-1", "ls\n"); err != nil {
+	if _, err := c.WriteSession(context.Background(), "s-1", "ls\n", WriteOptions{}); err != nil {
 		t.Fatalf("WriteSession: %v", err)
 	}
 	if len(st.seen) != 1 {
@@ -761,6 +762,38 @@ func TestWriteUsesThePerSessionEndpoint(t *testing.T) {
 	}
 	if st.seen[0].method != http.MethodPost || st.seen[0].path != "/api/v1/sessions/s-1/write" {
 		t.Fatalf("request = %+v, want POST /api/v1/sessions/s-1/write", st.seen[0])
+	}
+}
+
+// session-platform AC-E2: the turn's one choice rides in the write body beside
+// the payload; a write that does not ask for it sends exactly the old body, so
+// false and omitted are the same request.
+func TestWriteSendsToolApprovals(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		_, _ = w.Write([]byte(`{"session":{"id":"s-1","state":"active"},"path":"active"}`))
+	}))
+	defer srv.Close()
+	c := &Client{endpoint: srv.URL, userAgent: "homelab-k3s-mcp/test", http: srv.Client()}
+
+	if _, err := c.WriteSession(context.Background(), "s-1", "edit it", WriteOptions{ToolApprovals: true}); err != nil {
+		t.Fatalf("WriteSession asking for the owner's decision: %v", err)
+	}
+	if _, err := c.WriteSession(context.Background(), "s-1", "plain", WriteOptions{}); err != nil {
+		t.Fatalf("WriteSession without it: %v", err)
+	}
+	if _, err := c.WriteSession(context.Background(), "s-1", "explicit false", WriteOptions{ToolApprovals: false}); err != nil {
+		t.Fatalf("WriteSession with an explicit false: %v", err)
+	}
+	want := []string{
+		`{"payload":"edit it","toolApprovals":true}`,
+		`{"payload":"plain"}`,
+		`{"payload":"explicit false"}`,
+	}
+	if !reflect.DeepEqual(bodies, want) {
+		t.Fatalf("bodies = %q, want %q", bodies, want)
 	}
 }
 
@@ -772,7 +805,7 @@ func TestWriteSurfacesControlPlaneError(t *testing.T) {
 	defer srv.Close()
 
 	c := &Client{endpoint: srv.URL, userAgent: "homelab-k3s-mcp/test", http: srv.Client()}
-	_, err := c.WriteSession(context.Background(), "s-1", "ls\n")
+	_, err := c.WriteSession(context.Background(), "s-1", "ls\n", WriteOptions{})
 	var e *Error
 	if !errors.As(err, &e) || e.kind != kindAPI {
 		t.Fatalf("error = %v, want a kindAPI *Error", err)
@@ -780,7 +813,7 @@ func TestWriteSurfacesControlPlaneError(t *testing.T) {
 }
 
 func TestUnavailableRefusesWrite(t *testing.T) {
-	result, err := NewUnavailable("").WriteSession(context.Background(), "s-1", "ls\n")
+	result, err := NewUnavailable("").WriteSession(context.Background(), "s-1", "ls\n", WriteOptions{})
 	if result != nil {
 		t.Fatalf("result = %+v, want nil", result)
 	}
@@ -818,6 +851,9 @@ func lifecycleStub(t *testing.T, status int, body string, delay time.Duration) (
 		userAgent: "homelab-k3s-mcp/test",
 		http:      srv.Client(),
 		create:    srv.Client(),
+		archive:   srv.Client(),
+		restore:   srv.Client(),
+		github:    srv.Client(),
 	}, &seen
 }
 
@@ -836,7 +872,7 @@ func TestCreateSessionReturnsTheActiveSession(t *testing.T) {
 		ID: "s-9", Name: "scratch", WorkloadType: "shell", State: "active",
 		Pod: "session-s-9", CreatedAt: "2026-10-16T00:00:00Z", LastAccess: "2026-10-16T00:00:00Z",
 	}
-	if *got != want {
+	if !reflect.DeepEqual(*got, want) {
 		t.Fatalf("session = %+v, want %+v", *got, want)
 	}
 
@@ -871,6 +907,48 @@ func TestCreateSessionOmitsUnsetFields(t *testing.T) {
 	}
 	if body := (*seen)[len(*seen)-1].body; body != `{"name":"agent","workloadType":"claude-code","model":"sonnet"}` {
 		t.Fatalf("body = %s", body)
+	}
+}
+
+// session-platform AC-L1: a plugin selection is sent as the JSON array the
+// control plane validates; an omitted one is not sent at all.
+func TestCreateSessionSendsPlugins(t *testing.T) {
+	c, seen := lifecycleStub(t, http.StatusCreated, createdShell, 0)
+
+	if _, err := c.CreateSession(context.Background(), CreateRequest{
+		Name: "agent", WorkloadType: "claude-code", Plugins: []string{"session-platform", "development"},
+	}); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	want := `{"name":"agent","workloadType":"claude-code","plugins":["session-platform","development"]}`
+	if body := (*seen)[len(*seen)-1].body; body != want {
+		t.Fatalf("body = %s, want %s", body, want)
+	}
+}
+
+// session-platform `memoryMultiplier`: sent as a JSON number when set;
+// omitted when unset, matching the control plane's own omitted-means-default
+// contract.
+func TestCreateSessionSendsMemoryMultiplier(t *testing.T) {
+	c, seen := lifecycleStub(t, http.StatusCreated, createdShell, 0)
+
+	if _, err := c.CreateSession(context.Background(), CreateRequest{
+		Name: "agent", WorkloadType: "claude-code", MemoryMultiplier: 8,
+	}); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	want := `{"name":"agent","workloadType":"claude-code","memoryMultiplier":8}`
+	if body := (*seen)[len(*seen)-1].body; body != want {
+		t.Fatalf("body = %s, want %s", body, want)
+	}
+
+	if _, err := c.CreateSession(context.Background(), CreateRequest{
+		Name: "agent2", WorkloadType: "claude-code",
+	}); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if body := (*seen)[len(*seen)-1].body; body != `{"name":"agent2","workloadType":"claude-code"}` {
+		t.Fatalf("body = %s, want memoryMultiplier omitted", body)
 	}
 }
 
@@ -1013,5 +1091,308 @@ func TestUnavailableRefusesCreateAndDelete(t *testing.T) {
 	}
 	if err := svc.DeleteSession(context.Background(), "s-1"); !errors.As(err, &e) || e.kind != kindUnavailable {
 		t.Fatalf("DeleteSession = %v, want a kindUnavailable *Error", err)
+	}
+	if got, err := svc.RecoverSession(context.Background(), "s-1", RestoreOptions{}); got != nil || !errors.As(err, &e) || e.kind != kindUnavailable {
+		t.Fatalf("RecoverSession = (%+v, %v), want a kindUnavailable *Error", got, err)
+	}
+	if got, err := svc.ArchiveSession(context.Background(), "s-1"); got != nil || !errors.As(err, &e) || e.kind != kindUnavailable {
+		t.Fatalf("ArchiveSession = (%+v, %v), want a kindUnavailable *Error", got, err)
+	}
+	if got, err := svc.RestoreSession(context.Background(), "s-1", RestoreOptions{}); got != nil || !errors.As(err, &e) || e.kind != kindUnavailable {
+		t.Fatalf("RestoreSession = (%+v, %v), want a kindUnavailable *Error", got, err)
+	}
+	if got, err := svc.GetSession(context.Background(), "s-1"); got != nil || !errors.As(err, &e) || e.kind != kindUnavailable {
+		t.Fatalf("GetSession = (%+v, %v), want a kindUnavailable *Error", got, err)
+	}
+}
+
+func TestRecoverSessionIssuesOnePostAndReturnsTheSession(t *testing.T) {
+	c, seen := lifecycleStub(t, http.StatusOK, createdShell, 0)
+
+	got, err := c.RecoverSession(context.Background(), "s-9", RestoreOptions{})
+	if err != nil {
+		t.Fatalf("RecoverSession: %v", err)
+	}
+	if got.ID != "s-9" || got.State != "active" || got.Pod != "session-s-9" {
+		t.Fatalf("recovered = %+v", got)
+	}
+	want := lifecycleRequest{method: http.MethodPost, path: sessionsPath + "/s-9/recover"}
+	if len(*seen) != 1 || (*seen)[0] != want {
+		t.Fatalf("requests = %+v, want [%+v]", *seen, want)
+	}
+}
+
+func TestRecoverSessionRefusalsAreDistinct(t *testing.T) {
+	seen := map[errKind]string{}
+	for _, tc := range []struct {
+		status int
+		kind   errKind
+	}{
+		{status: http.StatusNotFound, kind: kindNotFound},
+		{status: http.StatusConflict, kind: kindAlreadyExists},
+		{status: http.StatusServiceUnavailable, kind: kindUnavailable},
+		{status: http.StatusForbidden, kind: kindAPI},
+	} {
+		c, _ := lifecycleStub(t, tc.status, `{"error":"refused"}`, 0)
+
+		_, err := c.RecoverSession(context.Background(), "s-1", RestoreOptions{})
+		var e *Error
+		if !errors.As(err, &e) || e.kind != tc.kind {
+			t.Fatalf("status %d: error = %v, want kind %d", tc.status, err, tc.kind)
+		}
+		if strings.Contains(err.Error(), "retry") {
+			t.Fatalf("status %d: %q invites a retry that cannot help", tc.status, err.Error())
+		}
+		for kind, text := range seen {
+			if text == err.Error() {
+				t.Fatalf("kinds %d and %d read the same: %q", kind, tc.kind, text)
+			}
+		}
+		seen[tc.kind] = err.Error()
+	}
+}
+
+func TestRecoverSessionRejectsEmptyIDBeforeTheWire(t *testing.T) {
+	c, seen := lifecycleStub(t, http.StatusOK, createdShell, 0)
+
+	_, err := c.RecoverSession(context.Background(), "", RestoreOptions{})
+	var e *Error
+	if !errors.As(err, &e) || e.kind != kindInvalidArgument || len(*seen) != 0 {
+		t.Fatalf("err = %v, requests = %+v; want a local invalid argument and no request", err, *seen)
+	}
+}
+
+const frozenShell = `{"id":"s-9","name":"scratch","workloadType":"shell","state":"snapshot",
+  "auxiliaryPods":[],"createdAt":"2026-10-16T00:00:00Z","lastAccess":"2026-10-16T00:00:00Z"}`
+
+func TestArchiveSessionIssuesOnePostAndReturnsTheFrozenSession(t *testing.T) {
+	c, seen := lifecycleStub(t, http.StatusOK, frozenShell, 0)
+
+	got, err := c.ArchiveSession(context.Background(), "s-9")
+	if err != nil {
+		t.Fatalf("ArchiveSession: %v", err)
+	}
+	if got.ID != "s-9" || got.State != "snapshot" || got.Pod != "" {
+		t.Fatalf("archived = %+v", got)
+	}
+	want := lifecycleRequest{method: http.MethodPost, path: sessionsPath + "/s-9/snapshot"}
+	if len(*seen) != 1 || (*seen)[0] != want {
+		t.Fatalf("requests = %+v, want [%+v]", *seen, want)
+	}
+}
+
+func TestArchiveSessionOnAnAlreadyFrozenSessionIsIdempotent(t *testing.T) {
+	c, seen := lifecycleStub(t, http.StatusOK, frozenShell, 0)
+
+	first, err := c.ArchiveSession(context.Background(), "s-9")
+	if err != nil {
+		t.Fatalf("first ArchiveSession: %v", err)
+	}
+	second, err := c.ArchiveSession(context.Background(), "s-9")
+	if err != nil {
+		t.Fatalf("second ArchiveSession on an already-frozen session: %v", err)
+	}
+	if !reflect.DeepEqual(second, first) {
+		t.Fatalf("second = %+v, first = %+v; want the frozen session unchanged", second, first)
+	}
+
+	// The control plane's snapshot endpoint is idempotent, so the repeat is one
+	// more POST down the same path — never a restore, read or write that would
+	// bring the session back.
+	want := lifecycleRequest{method: http.MethodPost, path: sessionsPath + "/s-9/snapshot"}
+	if len(*seen) != 2 || (*seen)[0] != want || (*seen)[1] != want {
+		t.Fatalf("requests = %+v, want two %+v", *seen, want)
+	}
+}
+
+func TestArchiveSessionRefusalsAreDistinct(t *testing.T) {
+	seen := map[errKind]string{}
+	for _, tc := range []struct {
+		status    int
+		kind      errKind
+		retryable bool
+	}{
+		{status: http.StatusNotFound, kind: kindNotFound},
+		{status: http.StatusConflict, kind: kindConflict, retryable: true},
+		{status: http.StatusServiceUnavailable, kind: kindUnavailable},
+		{status: http.StatusInternalServerError, kind: kindAPI},
+	} {
+		c, _ := lifecycleStub(t, tc.status, `{"error":"refused"}`, 0)
+
+		_, err := c.ArchiveSession(context.Background(), "s-1")
+		var e *Error
+		if !errors.As(err, &e) || e.kind != tc.kind {
+			t.Fatalf("status %d: error = %v, want kind %d", tc.status, err, tc.kind)
+		}
+		if strings.Contains(err.Error(), "retry") != tc.retryable {
+			t.Fatalf("status %d: %q, want retry advice = %v", tc.status, err.Error(), tc.retryable)
+		}
+		for kind, text := range seen {
+			if text == err.Error() {
+				t.Fatalf("kinds %d and %d read the same: %q", kind, tc.kind, text)
+			}
+		}
+		seen[tc.kind] = err.Error()
+	}
+}
+
+func TestArchiveSessionRejectsEmptyIDBeforeTheWire(t *testing.T) {
+	c, seen := lifecycleStub(t, http.StatusOK, frozenShell, 0)
+
+	_, err := c.ArchiveSession(context.Background(), "")
+	var e *Error
+	if !errors.As(err, &e) || e.kind != kindInvalidArgument || len(*seen) != 0 {
+		t.Fatalf("err = %v, requests = %+v; want a local invalid argument and no request", err, *seen)
+	}
+}
+
+const restoredShell = `{"id":"s-9","name":"scratch","workloadType":"shell","state":"active","pod":"session-s-9-r1",
+  "auxiliaryPods":[],"createdAt":"2026-10-16T00:00:00Z","lastAccess":"2026-11-13T00:00:00Z"}`
+
+func TestRestoreSessionIssuesOneSwitchAndReturnsTheActiveSession(t *testing.T) {
+	c, seen := lifecycleStub(t, http.StatusOK, restoredShell, 0)
+
+	got, err := c.RestoreSession(context.Background(), "s-9", RestoreOptions{})
+	if err != nil {
+		t.Fatalf("RestoreSession: %v", err)
+	}
+	if got.ID != "s-9" || got.State != "active" || got.Pod != "session-s-9-r1" {
+		t.Fatalf("restored = %+v", got)
+	}
+	want := lifecycleRequest{method: http.MethodPost, path: sessionsPath + "/s-9/switch"}
+	if len(*seen) != 1 || (*seen)[0] != want {
+		t.Fatalf("requests = %+v, want [%+v]", *seen, want)
+	}
+}
+
+func TestRestoreSessionRefusalsAreDistinct(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		kind   errKind
+	}{
+		{status: http.StatusNotFound, kind: kindNotFound},
+		{status: http.StatusConflict, kind: kindConflict},
+		{status: http.StatusUnprocessableEntity, kind: kindInvalidArgument},
+		{status: http.StatusServiceUnavailable, kind: kindUnavailable},
+		{status: http.StatusInternalServerError, kind: kindAPI},
+	} {
+		c, _ := lifecycleStub(t, tc.status, `{"error":"refused"}`, 0)
+
+		_, err := c.RestoreSession(context.Background(), "s-1", RestoreOptions{})
+		var e *Error
+		if !errors.As(err, &e) || e.kind != tc.kind {
+			t.Fatalf("status %d: error = %v, want kind %d", tc.status, err, tc.kind)
+		}
+	}
+}
+
+// GetSession is the passive look session_read and session_write take before
+// they act: one GET of the session's record and nothing else.
+func TestGetSessionIssuesOneGet(t *testing.T) {
+	c, seen := lifecycleStub(t, http.StatusOK, frozenShell, 0)
+
+	got, err := c.GetSession(context.Background(), "s-9")
+	if err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+	if got.ID != "s-9" || got.State != "snapshot" {
+		t.Fatalf("session = %+v", got)
+	}
+	want := lifecycleRequest{method: http.MethodGet, path: sessionsPath + "/s-9"}
+	if len(*seen) != 1 || (*seen)[0] != want {
+		t.Fatalf("requests = %+v, want [%+v]", *seen, want)
+	}
+
+	c, _ = lifecycleStub(t, http.StatusNotFound, `{"error":"session not found"}`, 0)
+	_, err = c.GetSession(context.Background(), "s-gone")
+	var e *Error
+	if !errors.As(err, &e) || e.kind != kindNotFound {
+		t.Fatalf("missing session: error = %v, want kindNotFound", err)
+	}
+}
+
+// Restore and recover send memoryMultiplier only when it is given, and send 1
+// too, since 1 lowers a session's tier.
+func TestRestoreAndRecoverSendMemoryMultiplier(t *testing.T) {
+	four, one := 4, 1
+	for _, tc := range []struct {
+		opts RestoreOptions
+		want string
+	}{
+		{opts: RestoreOptions{MemoryMultiplier: &four}, want: `{"memoryMultiplier":4}`},
+		{opts: RestoreOptions{MemoryMultiplier: &one}, want: `{"memoryMultiplier":1}`},
+		{opts: RestoreOptions{}, want: ""},
+	} {
+		c, seen := lifecycleStub(t, http.StatusOK, restoredShell, 0)
+		if _, err := c.RestoreSession(context.Background(), "s-9", tc.opts); err != nil {
+			t.Fatalf("RestoreSession: %v", err)
+		}
+		if _, err := c.RecoverSession(context.Background(), "s-9", tc.opts); err != nil {
+			t.Fatalf("RecoverSession: %v", err)
+		}
+		if len(*seen) != 2 || (*seen)[0].path != sessionsPath+"/s-9/switch" || (*seen)[1].path != sessionsPath+"/s-9/recover" {
+			t.Fatalf("requests = %+v", *seen)
+		}
+		for _, r := range *seen {
+			if r.body != tc.want {
+				t.Fatalf("%s body = %q, want %q", r.path, r.body, tc.want)
+			}
+		}
+	}
+}
+
+func TestInstallGitHubCredentialsPostsTheArgumentsAndReadsTheMetadata(t *testing.T) {
+	result := `{"session":` + createdShell + `,"path":"active","expiresAt":"2026-12-09T15:00:00Z",
+  "repositorySelection":"selected","permissions":"contents=write","files":["~/.git-credentials"]}`
+	c, seen := lifecycleStub(t, http.StatusOK, result, 0)
+
+	got, err := c.InstallGitHubCredentials(context.Background(), "s-9", GitHubCredentialsRequest{
+		Repositories: []string{"session-platform"}, Permissions: map[string]string{"contents": "write"},
+	})
+	if err != nil {
+		t.Fatalf("InstallGitHubCredentials: %v", err)
+	}
+	if got.Session.ID != "s-9" || got.Path != "active" || got.ExpiresAt != "2026-12-09T15:00:00Z" ||
+		got.Permissions != "contents=write" || len(got.Files) != 1 {
+		t.Fatalf("result = %+v", got)
+	}
+	want := lifecycleRequest{method: http.MethodPost, path: sessionsPath + "/s-9/github-credentials",
+		body: `{"repositories":["session-platform"],"permissions":{"contents":"write"}}`}
+	if len(*seen) != 1 || (*seen)[0] != want {
+		t.Fatalf("requests = %+v, want [%+v]", *seen, want)
+	}
+
+	c, seen = lifecycleStub(t, http.StatusOK, result, 0)
+	if _, err := c.InstallGitHubCredentials(context.Background(), "s-9", GitHubCredentialsRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if (*seen)[0].body != "{}" {
+		t.Fatalf("empty request body = %q, want {} so the K3s MCP applies its own defaults", (*seen)[0].body)
+	}
+}
+
+func TestInstallGitHubCredentialsRefusalsAreDistinct(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		kind   errKind
+	}{
+		{http.StatusNotFound, kindNotFound},
+		{http.StatusBadRequest, kindInvalidArgument},
+		{http.StatusUnprocessableEntity, kindInvalidArgument},
+		{http.StatusConflict, kindConflict},
+		// The target session's sidecar, not this server, is what is missing.
+		{http.StatusServiceUnavailable, kindAPI},
+		{http.StatusBadGateway, kindAPI},
+	} {
+		c, _ := lifecycleStub(t, tc.status, `{"error":"refused"}`, 0)
+		_, err := c.InstallGitHubCredentials(context.Background(), "s-9", GitHubCredentialsRequest{})
+		var got *Error
+		if !errors.As(err, &got) || got.kind != tc.kind {
+			t.Errorf("status %d: err = %v, want kind %v", tc.status, err, tc.kind)
+		}
+	}
+	c, seen := lifecycleStub(t, http.StatusOK, "{}", 0)
+	if _, err := c.InstallGitHubCredentials(context.Background(), "", GitHubCredentialsRequest{}); err == nil || len(*seen) != 0 {
+		t.Fatalf("empty id: err = %v, requests = %v", err, *seen)
 	}
 }

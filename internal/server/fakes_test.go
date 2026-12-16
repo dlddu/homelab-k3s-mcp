@@ -201,7 +201,6 @@ type installationTokenCall struct {
 type fakeGitHub struct {
 	mu       sync.Mutex
 	calls    []installationTokenCall
-	statuses []github.CommitStatusInput
 	response func() (*github.InstallationToken, error)
 }
 
@@ -217,18 +216,6 @@ func (f *fakeGitHub) CreateInstallationToken(_ context.Context, repositories []s
 		ExpiresAt:           "2026-05-07T01:00:00Z",
 		Permissions:         map[string]any{"contents": "read"},
 		RepositorySelection: "all",
-	}, nil
-}
-
-func (f *fakeGitHub) CreateCommitStatus(_ context.Context, in github.CommitStatusInput) (*github.CommitStatus, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.statuses = append(f.statuses, in)
-	return &github.CommitStatus{
-		ID:      1,
-		State:   in.State,
-		Context: in.Context,
-		SHA:     in.SHA,
 	}, nil
 }
 
@@ -345,24 +332,49 @@ type readCall struct {
 }
 
 type writeCall struct {
-	id      string
-	payload string
+	id            string
+	payload       string
+	toolApprovals bool
 }
 
 type fakeSessionPlatform struct {
 	mu sync.Mutex
 
-	createCalls []sessionplatform.CreateRequest
-	deleteCalls []string
-	listCalls   int
-	readCalls   []readCall
-	writeCalls  []writeCall
+	createCalls  []sessionplatform.CreateRequest
+	deleteCalls  []string
+	recoverCalls []string
+	recoverOpts  []sessionplatform.RestoreOptions
+	archiveCalls []string
+	githubCalls  []githubCredentialsCall
+	restoreCalls []string
+	restoreOpts  []sessionplatform.RestoreOptions
+	getCalls     []string
+	listCalls    int
+	readCalls    []readCall
+	writeCalls   []writeCall
+	approvalList []string
+	decideCalls  []decideCall
 
-	createResponse func(req sessionplatform.CreateRequest) (*sessionplatform.Session, error)
-	deleteResponse func(id string) error
-	listResponse   func() ([]sessionplatform.Session, error)
-	readResponse   func(id string, offset int64) (*sessionplatform.ReadResult, error)
-	writeResponse  func(id, payload string) (*sessionplatform.WriteResult, error)
+	createResponse    func(req sessionplatform.CreateRequest) (*sessionplatform.Session, error)
+	deleteResponse    func(id string) error
+	recoverResponse   func(id string) (*sessionplatform.Session, error)
+	archiveResponse   func(id string) (*sessionplatform.Session, error)
+	githubResponse    func(id string, req sessionplatform.GitHubCredentialsRequest) (*sessionplatform.GitHubCredentialsResult, error)
+	restoreResponse   func(id string) (*sessionplatform.Session, error)
+	getResponse       func(id string) (*sessionplatform.Session, error)
+	listResponse      func() ([]sessionplatform.Session, error)
+	readResponse      func(id string, offset int64) (*sessionplatform.ReadResult, error)
+	writeResponse     func(id, payload string) (*sessionplatform.WriteResult, error)
+	approvalsResponse func(id string) (*sessionplatform.ToolApprovalPage, error)
+	decideResponse    func(id, approvalID string, decision sessionplatform.ToolApprovalDecision) error
+}
+
+// decideCall is one relayed decision, kept whole: the test asserts that the
+// three things that bind a decision to its call travel unchanged.
+type decideCall struct {
+	id         string
+	approvalID string
+	decision   sessionplatform.ToolApprovalDecision
 }
 
 func (f *fakeSessionPlatform) CreateSession(_ context.Context, req sessionplatform.CreateRequest) (*sessionplatform.Session, error) {
@@ -385,6 +397,74 @@ func (f *fakeSessionPlatform) DeleteSession(_ context.Context, id string) error 
 	return nil
 }
 
+func (f *fakeSessionPlatform) RecoverSession(_ context.Context, id string, opts sessionplatform.RestoreOptions) (*sessionplatform.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recoverCalls = append(f.recoverCalls, id)
+	f.recoverOpts = append(f.recoverOpts, opts)
+	if f.recoverResponse != nil {
+		return f.recoverResponse(id)
+	}
+	return &sessionplatform.Session{ID: id, Name: "recovered", State: "active", Pod: "session-" + id}, nil
+}
+
+func (f *fakeSessionPlatform) ArchiveSession(_ context.Context, id string) (*sessionplatform.Session, error) {
+	f.mu.Lock()
+	f.archiveCalls = append(f.archiveCalls, id)
+	respond := f.archiveResponse
+	f.mu.Unlock()
+	if respond != nil {
+		return respond(id)
+	}
+	return &sessionplatform.Session{ID: id, Name: "archived", State: "snapshot"}, nil
+}
+
+func (f *fakeSessionPlatform) RestoreSession(_ context.Context, id string, opts sessionplatform.RestoreOptions) (*sessionplatform.Session, error) {
+	f.mu.Lock()
+	f.restoreCalls = append(f.restoreCalls, id)
+	f.restoreOpts = append(f.restoreOpts, opts)
+	respond := f.restoreResponse
+	f.mu.Unlock()
+	if respond != nil {
+		return respond(id)
+	}
+	return &sessionplatform.Session{ID: id, Name: "restored", State: "active", Pod: "session-" + id + "-r1"}, nil
+}
+
+// GetSession answers active unless a test says otherwise, so session_read and
+// session_write tests that are not about archived sessions pass its guard.
+type githubCredentialsCall struct {
+	id  string
+	req sessionplatform.GitHubCredentialsRequest
+}
+
+func (f *fakeSessionPlatform) InstallGitHubCredentials(_ context.Context, id string, req sessionplatform.GitHubCredentialsRequest) (*sessionplatform.GitHubCredentialsResult, error) {
+	f.mu.Lock()
+	f.githubCalls = append(f.githubCalls, githubCredentialsCall{id, req})
+	respond := f.githubResponse
+	f.mu.Unlock()
+	if respond != nil {
+		return respond(id, req)
+	}
+	return &sessionplatform.GitHubCredentialsResult{
+		Session:   sessionplatform.Session{ID: id, WorkloadType: "claude-code", State: "active", Pod: "session-" + id},
+		Path:      "active",
+		ExpiresAt: "2026-12-09T15:00:00Z", RepositorySelection: "selected", Permissions: "contents=write, metadata=read",
+		Files: []string{"~/.git-credentials", "~/.gitconfig", "~/.config/gh/hosts.yml", "~/.config/gh/config.yml"},
+	}, nil
+}
+
+func (f *fakeSessionPlatform) GetSession(_ context.Context, id string) (*sessionplatform.Session, error) {
+	f.mu.Lock()
+	f.getCalls = append(f.getCalls, id)
+	respond := f.getResponse
+	f.mu.Unlock()
+	if respond != nil {
+		return respond(id)
+	}
+	return &sessionplatform.Session{ID: id, State: "active", Pod: "session-" + id}, nil
+}
+
 func (f *fakeSessionPlatform) ListSessions(context.Context) ([]sessionplatform.Session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -395,12 +475,12 @@ func (f *fakeSessionPlatform) ListSessions(context.Context) ([]sessionplatform.S
 	return []sessionplatform.Session{}, nil
 }
 
-func (f *fakeSessionPlatform) ReadSession(_ context.Context, id string, offset int64) (*sessionplatform.ReadResult, error) {
+func (f *fakeSessionPlatform) ReadSession(_ context.Context, id string, read sessionplatform.ReadRequest) (*sessionplatform.ReadResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.readCalls = append(f.readCalls, readCall{id: id, offset: offset})
+	f.readCalls = append(f.readCalls, readCall{id: id, offset: read.Offset})
 	if f.readResponse != nil {
-		return f.readResponse(id, offset)
+		return f.readResponse(id, read.Offset)
 	}
 	return &sessionplatform.ReadResult{
 		Session: sessionplatform.Session{ID: id, State: "active"},
@@ -408,10 +488,30 @@ func (f *fakeSessionPlatform) ReadSession(_ context.Context, id string, offset i
 	}, nil
 }
 
-func (f *fakeSessionPlatform) WriteSession(_ context.Context, id, payload string) (*sessionplatform.WriteResult, error) {
+func (f *fakeSessionPlatform) ToolApprovals(_ context.Context, id string) (*sessionplatform.ToolApprovalPage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.writeCalls = append(f.writeCalls, writeCall{id: id, payload: payload})
+	f.approvalList = append(f.approvalList, id)
+	if f.approvalsResponse != nil {
+		return f.approvalsResponse(id)
+	}
+	return &sessionplatform.ToolApprovalPage{Epoch: "ep_1111111111111111", Approvals: []sessionplatform.PendingToolApproval{}}, nil
+}
+
+func (f *fakeSessionPlatform) DecideToolApproval(_ context.Context, id, approvalID string, decision sessionplatform.ToolApprovalDecision) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.decideCalls = append(f.decideCalls, decideCall{id: id, approvalID: approvalID, decision: decision})
+	if f.decideResponse != nil {
+		return f.decideResponse(id, approvalID, decision)
+	}
+	return nil
+}
+
+func (f *fakeSessionPlatform) WriteSession(_ context.Context, id, payload string, opts sessionplatform.WriteOptions) (*sessionplatform.WriteResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.writeCalls = append(f.writeCalls, writeCall{id: id, payload: payload, toolApprovals: opts.ToolApprovals})
 	if f.writeResponse != nil {
 		return f.writeResponse(id, payload)
 	}

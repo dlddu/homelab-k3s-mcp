@@ -5,6 +5,10 @@
 - AC2: 잘못된 요청은 아무것도 만들지 않는다 (PRD: session_create)
 - AC3: 비파괴 추가 작업 표기 (PRD: session_create)
 - AC4: 미설정 시 graceful 거부 (PRD: session_create)
+- AC5: 세션 도구는 이 서버의 테넌트로 말한다 (PRD: session_create)
+- AC6: 세션 플러그인 선택을 그대로 전달한다 (PRD: session_create)
+- AC7: 오래 걸리는 생성은 끊지 않고 「준비 중」으로 답한다 (PRD: session_create)
+- AC8: 메모리 2배 옵션을 그대로 전달한다 (PRD: session_create)
 
 > **자동화 상태**: 도구 계층은 구현·검증됐다 — 아래 "자동화" 필드의 Go 단위는 실재하는 테스트
 > 이름이다. 통합 e2e의 시나리오별 현황은 **아래 각 "자동화" 필드가 그 자리에서 말한다**
@@ -74,3 +78,57 @@
   `internal/sessionplatform/sessionplatform_test.go`
   (`TestUnavailableRefusesCreateAndDelete`) + 통합
   `tests/integration/session_create_sc4.py`(`실행 대상: auth-variant`)
+
+### 시나리오 5: 세션 도구가 테넌트 토큰을 싣는다
+- **사전 조건**: 서버에 `SESSION_PLATFORM_ENDPOINT`와 `SESSION_PLATFORM_TOKEN_FILE` 배선, 테넌트가 설정된
+  session-platform 제어면(테넌트 `homelab-k3s-mcp`가 이 서버의 ServiceAccount를 주장)
+- **실행 단계**: (a) `session_create`(에이전트 타입 포함)·`session_list`·`session_read`·`session_write`·
+  `session_delete`를 차례로 호출 → (b) 토큰 파일을 새 토큰으로 바꾼 뒤 `session_list` → (c) 토큰 파일을
+  지운 뒤 `session_list` → (d) 변수를 비운 서버로 `session_list`
+- **기대 결과**: (a) 제어면이 받은 모든 요청(`GET /config` 포함)에 그 토큰의 `Authorization: Bearer`가
+  있고, 만들어진 세션은 테넌트 `homelab-k3s-mcp` 소속이다. (b) 새 토큰이 실린다. (c) 제어면에 요청이
+  가지 않고 unavailable 도구 에러다. (d) `Authorization` 헤더가 없다
+- **검증 AC**: AC5
+- **자동화**: Go 단위 `internal/sessionplatform/tenant_token_test.go`
+  (`TestTenantTokenIsSentOnEveryControlPlaneCall`, `TestTenantTokenIsReReadAfterRotation`,
+  `TestUnreadableTenantTokenSendsNothing`, `TestFromEnvRefusesAMissingOrEmptyTokenFile`,
+  `TestNoTokenFileSendsNoAuthorization`, `TestTenantRefusalNamesTheIdentity`) + 통합 (미작성)
+
+### 시나리오 6: 플러그인 선택이 제어면에 그대로 실린다
+- **사전 조건**: 서버에 `SESSION_PLATFORM_ENDPOINT` 배선, 세션 플러그인 선택(session-platform AC-L1)을 받는
+  제어면
+- **실행 단계**: (a) `session_create`에 `workloadType=claude-code`, `plugins=["session-platform","development"]`
+  → (b) 같은 호출에서 `plugins` 생략 → (c) `plugins`에 `[]`·`"development"`·`["development", 7]`을 각각 준 호출
+- **기대 결과**: (a) 제어면이 받은 본문의 `plugins`가 `["session-platform","development"]`이고 반환 세션의
+  `plugins`도 같다. (b) 본문에 `plugins`가 없고 반환 세션에도 없다. (c) 제어면에 요청이 가지 않고 `-32602`
+- **검증 AC**: AC6
+- **자동화**: Go 단위 `internal/sessionplatform/sessionplatform_test.go`(`TestCreateSessionSendsPlugins`,
+  `TestCreateSessionOmitsUnsetFields`) + `internal/server/mcp_test.go`(`TestSessionCreatePassesPluginsThrough`,
+  `TestSessionCreateRejectsBadArguments`) + 통합 (미작성)
+
+### 시나리오 7: 늦는 생성은 「준비 중」으로 답하고 제어면 요청은 이어진다
+- **사전 조건**: 생성 요청에 대기 상한보다 늦게 답하는 제어면
+- **실행 단계**: (a) 대기 상한을 짧게 둔 서버에서 `session_create` 호출 → (b) 도구가 답한 직후 호출
+  요청의 컨텍스트를 취소 → (c) 제어면이 답하게 둔다 → (d) 상한 안에 답하는 제어면으로 다시 호출 →
+  (e) (a) 직후와 (c) 뒤에 `session_list` 호출 — 제어면이 실패로 답하는 경우와 성공하는 경우 각각
+- **기대 결과**: (a) 상한 안에 `isError=false`, `pending: true`, `session.state="starting"`, 이름을 가리키는
+  `message`. (b) 제어면 요청이 취소되지 않는다. (c) 제어면 요청이 완료된다. (d) `pending` 없이 활성 세션
+  (e) (a) 직후 `pendingCreates`에 그 이름이 `starting`으로, (c) 뒤에는 실패면 `failed`와 제어면 오류,
+  성공이면 `created`와 세션 `id`로 나타난다. 상한 안에 끝난 생성만 있으면 `pendingCreates`가 없다
+- **검증 AC**: AC7
+- **자동화**: Go 단위 `internal/server/session_create_wait_test.go`
+  (`TestSessionCreateAnswersPendingWhenControlPlaneIsSlow`, `TestSessionCreateKeepsTheControlPlaneRequestAfterAnswering`,
+  `TestSessionCreateWithinTheWaitReturnsTheSession`), `internal/server/session_create_outcome_test.go`
+  (`TestSessionListReportsHowAPendingCreateEnded`, `TestSessionListOmitsPendingCreatesWhenNoneWerePending`) + 통합 (미작성)
+
+### 시나리오 8: 메모리 등급 옵션이 제어면에 그대로 실린다
+- **사전 조건**: 서버에 `SESSION_PLATFORM_ENDPOINT` 배선, 메모리 등급 옵션(session-platform
+  `control-plane/api/openapi.yaml`의 `memoryMultiplier`)을 받는 제어면
+- **실행 단계**: (a) `session_create`에 `workloadType=claude-code`, `memoryMultiplier=4` → (b) 같은
+  호출에서 `memoryMultiplier` 생략 → (c) `memoryMultiplier`에 `"4"`·`3`·`2.5`를 각각 준 호출
+- **기대 결과**: (a) 제어면이 받은 본문의 `memoryMultiplier`가 `4`이고 반환 세션의 `memoryMultiplier`도
+  `4`다. (b) 본문에 `memoryMultiplier`가 없고 반환 세션에도 없다. (c) 제어면에 요청이 가지 않고 `-32602`
+- **검증 AC**: AC8
+- **자동화**: Go 단위 `internal/sessionplatform/sessionplatform_test.go`(`TestCreateSessionSendsMemoryMultiplier`)
+  + `internal/server/mcp_test.go`(`TestSessionCreatePassesMemoryMultiplierThrough`,
+  `TestSessionCreateRejectsBadArguments`) + 통합 (미작성)
