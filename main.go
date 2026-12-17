@@ -25,6 +25,7 @@ import (
 	"github.com/dlddu/homelab-k3s-mcp/internal/metrics"
 	"github.com/dlddu/homelab-k3s-mcp/internal/opensearch"
 	"github.com/dlddu/homelab-k3s-mcp/internal/pocketaide"
+	"github.com/dlddu/homelab-k3s-mcp/internal/roles"
 	"github.com/dlddu/homelab-k3s-mcp/internal/server"
 	"github.com/dlddu/homelab-k3s-mcp/internal/sessionplatform"
 	"github.com/dlddu/homelab-k3s-mcp/internal/telemetry"
@@ -84,7 +85,7 @@ func main() {
 	ghSvc := buildGitHubService()
 	awsSvc := buildAWSService(ctx)
 	grafanaSvc := buildGrafanaService()
-	osSvc, adminHandler := buildOpenSearchService(ctx)
+	osSvc, roleStore, adminHandler := buildOpenSearchService(ctx)
 	sessionSvc := buildSessionPlatformService()
 	pocketAideSvc := buildPocketAideService()
 	dropSvc := buildDropService()
@@ -99,7 +100,7 @@ func main() {
 	app := server.App(authCfg, k8sSvc, ghSvc, awsSvc, grafanaSvc, osSvc, sessionSvc,
 		mcp.WithGate(gate, gatedKinds), mcp.WithGateReader(gateReader),
 		mcp.WithGateCollectionReader(gateCollectionReader), mcp.WithEventSink(sink),
-		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc), mcp.WithSQL(osSvc))
+		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc), mcp.WithSQL(osSvc), mcp.WithRoles(roleStore))
 	srv := &http.Server{
 		Addr:    addr,
 		Handler: telemetry.Handler(app, "/healthz", "/readyz"),
@@ -227,25 +228,26 @@ func buildAWSService(ctx context.Context) awsconfig.Service {
 	return client
 }
 
-// buildOpenSearchService also returns the admin page's handler, nil when there
-// are no tenants to manage.
-func buildOpenSearchService(ctx context.Context) (openSearchBackend, http.Handler) {
+// buildOpenSearchService also returns the role store and the admin page's
+// handler, nil when there are no tenants to keep them in.
+func buildOpenSearchService(ctx context.Context) (openSearchBackend, mcp.RoleStore, http.Handler) {
 	client, err := opensearch.FromEnv(ctx)
 	if err != nil {
 		slog.Error("failed to initialize opensearch client; tools will return errors", "error", err)
-		return opensearch.NewUnavailable(err.Error()), nil
+		return opensearch.NewUnavailable(err.Error()), nil, nil
 	}
 	if client == nil {
-		slog.Warn("OPENSEARCH_ENDPOINT not set: opensearch_* and db_* tools will return errors")
-		return opensearch.NewUnavailable(""), nil
+		slog.Warn("OPENSEARCH_ENDPOINT not set: opensearch_*, db_* and role_* tools will return errors")
+		return opensearch.NewUnavailable(""), nil, nil
 	}
 	slog.Info("opensearch integration loaded", "auth", client.AuthMode(), "tenancy", client.Tenanted())
 	if !client.Tenanted() {
-		slog.Warn("OPENSEARCH_TENANCY is off: every caller shares one set of documents")
-		return client, nil
+		slog.Warn("OPENSEARCH_TENANCY is off: every caller shares one set of documents, and role_* tools will return errors")
+		return client, nil, nil
 	}
 	registry := tenancy.NewRegistry(client)
-	return tenancy.NewBackend(client, registry), admin.Handler(registry, client)
+	roleStore := roles.NewStore(client)
+	return tenancy.NewBackend(client, registry), roleStore, admin.Handler(registry, client, roleStore)
 }
 
 func buildAdminServer(handler http.Handler) *http.Server {
