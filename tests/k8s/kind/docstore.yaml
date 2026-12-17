@@ -28,7 +28,7 @@ spec:
         fsGroup: 65532
       containers:
         - name: docstore
-          image: ghcr.io/dlddu/docstore:59980518a71185c1dc43eb2ec34d52ae01a1555d
+          image: ghcr.io/dlddu/docstore:ad023dcd81623a2d7f72aa17a0a9e017012a9a6e
           env:
             - name: DATA_DIR
               value: /data

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -46,6 +47,7 @@ type Handler struct {
 	aws             awsconfig.Service
 	grafana         grafana.Service
 	opensearch      opensearch.Service
+	sql             opensearch.SQLService
 	sessionPlatform sessionplatform.Service
 	pocketAide      pocketaide.Service
 	drop            drop.Service
@@ -153,6 +155,15 @@ func WithPocketAide(svc pocketaide.Service) Option {
 	}
 }
 
+// WithSQL installs the client of the backend's SQL databases.
+func WithSQL(svc opensearch.SQLService) Option {
+	return func(h *Handler) {
+		if svc != nil {
+			h.sql = svc
+		}
+	}
+}
+
 // WithDrop 은 drop 토큰 교환 클라이언트를 설치한다.
 func WithDrop(svc drop.Service) Option {
 	return func(h *Handler) {
@@ -180,6 +191,7 @@ func NewHandler(k8sSvc k8s.Service, ghSvc github.Service, awsSvc awsconfig.Servi
 		aws:             awsSvc,
 		grafana:         grafanaSvc,
 		opensearch:      osSvc,
+		sql:             opensearch.NewUnavailable(""),
 		sessionPlatform: sessionSvc,
 		pocketAide:      pocketaide.NewUnavailable(""),
 		drop:            drop.NewUnavailable(""),
@@ -874,6 +886,20 @@ func sessionFields(s sessionplatform.Session) map[string]any {
 	return fields
 }
 
+var turnKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+func turnKeyArgument(obj map[string]any) (string, *rpcErr) {
+	value, present := obj["turnKey"]
+	if !present || value == nil {
+		return "", nil
+	}
+	key, ok := value.(string)
+	if !ok || !turnKeyPattern.MatchString(key) {
+		return "", errf(-32602, "turnKey must be 1..128 letters, digits, _ or -")
+	}
+	return key, nil
+}
+
 func (h *Handler) sessionRead(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
 	obj, ok := decodeObject(raw)
 	if !ok {
@@ -896,21 +922,44 @@ func (h *Handler) sessionRead(ctx context.Context, raw json.RawMessage) (any, *r
 		offset = oi
 	}
 
+	read := sessionplatform.ReadRequest{Offset: offset}
+	if value, present := obj["ticket"]; present {
+		ticket, ok := value.(string)
+		if !ok || strings.TrimSpace(ticket) == "" {
+			return nil, errf(-32602, "ticket must be a non-empty string")
+		}
+		read.Ticket = ticket
+	}
+	turnKey, refused := turnKeyArgument(obj)
+	if refused != nil {
+		return nil, refused
+	}
+	if turnKey != "" && read.Ticket != "" {
+		return nil, errf(-32602, "name the turn by ticket or by turnKey, not both")
+	}
+	read.TurnKey = turnKey
 	if refusal := h.refuseSnapshot(ctx, *id, "read"); refusal != nil {
 		return refusal, nil
 	}
 
-	result, err := h.sessionPlatform.ReadSession(ctx, *id, offset)
+	result, err := h.sessionPlatform.ReadSession(ctx, *id, read)
 	if err != nil {
 		return toolError(ctx, err), nil
 	}
 
-	return successResult(map[string]any{
+	fields := map[string]any{
 		"payload":    result.Payload,
 		"nextOffset": result.NextOffset,
 		"path":       result.Path,
 		"session":    sessionFields(result.Session),
-	}), nil
+	}
+	if result.Turn != nil {
+		fields["turn"] = result.Turn
+	}
+	if result.Turns != nil {
+		fields["turns"] = result.Turns
+	}
+	return successResult(fields), nil
 }
 
 // Both arguments are validated here so that a malformed call is refused before
@@ -943,6 +992,11 @@ func (h *Handler) sessionWrite(ctx context.Context, raw json.RawMessage) (any, *
 		}
 		opts.ToolApprovals = ask
 	}
+	turnKey, refused := turnKeyArgument(obj)
+	if refused != nil {
+		return nil, refused
+	}
+	opts.TurnKey = turnKey
 
 	if refusal := h.refuseSnapshot(ctx, *id, "write"); refusal != nil {
 		return refusal, nil
@@ -953,10 +1007,94 @@ func (h *Handler) sessionWrite(ctx context.Context, raw json.RawMessage) (any, *
 		return toolError(ctx, err), nil
 	}
 
-	return successResult(map[string]any{
+	fields := map[string]any{"path": result.Path, "session": sessionFields(result.Session)}
+	if result.Ticket != "" {
+		fields["ticket"] = result.Ticket
+	}
+	if result.AcceptedSeq != nil {
+		fields["accepted_seq"] = *result.AcceptedSeq
+	}
+	if result.TurnKey != "" {
+		fields["turn_key"] = result.TurnKey
+	}
+	if result.Replayed {
+		fields["replayed"] = true
+	}
+	return successResult(fields), nil
+}
+
+// sessionGitHubCredentialsInstall has a claude-code or codex-task session's own
+// pod issue a short-lived GitHub token and install it for its git and gh
+// (session-platform AC-E10). The token is issued by that pod's K3s MCP sidecar
+// and written in that pod; neither this server's caller nor this server sees
+// it. The arguments are github_app_installation_token's, parsed the same way.
+func (h *Handler) sessionGitHubCredentialsInstall(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	obj, ok := decodeObject(raw)
+	if !ok {
+		return nil, errf(-32602, "arguments must be an object")
+	}
+	id := optionalString(obj, "id")
+	if id == nil {
+		return nil, errf(-32602, "id is required")
+	}
+	var req sessionplatform.GitHubCredentialsRequest
+	if rv, present := obj["repositories"]; present && rv != nil {
+		arr, ok := rv.([]any)
+		if !ok {
+			return nil, errf(-32602, "repositories must be an array of strings")
+		}
+		for _, item := range arr {
+			s, ok := item.(string)
+			if !ok {
+				return nil, errf(-32602, "repositories must be an array of strings")
+			}
+			req.Repositories = append(req.Repositories, s)
+		}
+	}
+	if pv, present := obj["permissions"]; present && pv != nil {
+		m, ok := pv.(map[string]any)
+		if !ok {
+			return nil, errf(-32602, "permissions must be an object")
+		}
+		req.Permissions = make(map[string]string, len(m))
+		for name, level := range m {
+			s, ok := level.(string)
+			if !ok {
+				return nil, errf(-32602, "permissions must map each name to a string level")
+			}
+			req.Permissions[name] = s
+		}
+	}
+
+	// Like session_write, an archived session is not restored here: the
+	// restore can outlast the edge's idle timeout.
+	sess, err := h.sessionPlatform.GetSession(ctx, *id)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	if sess.State == "snapshot" {
+		return toolText(fmt.Sprintf("session %q is archived (state 'snapshot'): session_github_credentials_install "+
+			"does not restore it. Call session_restore with this id first, then wait until session_list reports the "+
+			"session 'active' and install again. Nothing was sent to the session.", *id), true), nil
+	}
+
+	result, err := h.sessionPlatform.InstallGitHubCredentials(ctx, *id, req)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	fields := map[string]any{
 		"path":    result.Path,
 		"session": sessionFields(result.Session),
-	}), nil
+		"files":   result.Files,
+	}
+	for key, value := range map[string]string{
+		"expiresAt": result.ExpiresAt, "repositorySelection": result.RepositorySelection, "permissions": result.Permissions,
+	} {
+		if value != "" {
+			fields[key] = value
+		}
+	}
+	return successResult(fields), nil
 }
 
 // refuseSnapshot keeps session_read and session_write from restoring a frozen
@@ -1402,6 +1540,80 @@ func (h *Handler) opensearchDocumentDelete(ctx context.Context, raw json.RawMess
 		"id":     result.ID,
 		"result": result.Result,
 	}), nil
+}
+
+func (h *Handler) dbQuery(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	database, statement, params, rerr := parseSQLArgs(raw)
+	if rerr != nil {
+		return nil, rerr
+	}
+	obj, _ := decodeObject(raw)
+	var maxRows *int64
+	if v, present := obj["max_rows"]; present {
+		n, ok := intValue(v)
+		if !ok {
+			return nil, errf(-32602, "max_rows must be an integer")
+		}
+		maxRows = &n
+	}
+
+	result, err := h.sql.SQLQuery(ctx, database, statement, params, maxRows)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	return successResult(map[string]any{
+		"database":  database,
+		"columns":   result.Columns,
+		"rows":      result.Rows,
+		"row_count": result.RowCount,
+		"truncated": result.Truncated,
+	}), nil
+}
+
+func (h *Handler) dbExec(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	database, statement, params, rerr := parseSQLArgs(raw)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if obj, _ := decodeObject(raw); obj["max_rows"] != nil {
+		return nil, errf(-32602, "max_rows applies to db_query only")
+	}
+
+	result, err := h.sql.SQLExec(ctx, database, statement, params)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	return successResult(map[string]any{
+		"database":          database,
+		"rows_affected":     result.RowsAffected,
+		"last_insert_rowid": result.LastInsertRowID,
+	}), nil
+}
+
+// parseSQLArgs keeps an omitted params (nil: db_exec runs a batch) apart from
+// an empty one (one statement without placeholders).
+func parseSQLArgs(raw json.RawMessage) (string, string, []any, *rpcErr) {
+	obj, ok := decodeObject(raw)
+	if !ok {
+		return "", "", nil, errf(-32602, "arguments must be an object")
+	}
+	database := optionalString(obj, "database")
+	if database == nil || *database == "" {
+		return "", "", nil, errf(-32602, "database is required")
+	}
+	statement := optionalString(obj, "sql")
+	if statement == nil || strings.TrimSpace(*statement) == "" {
+		return "", "", nil, errf(-32602, "sql is required")
+	}
+	var params []any
+	if v, present := obj["params"]; present {
+		list, ok := v.([]any)
+		if !ok {
+			return "", "", nil, errf(-32602, "params must be an array")
+		}
+		params = list
+	}
+	return *database, *statement, params, nil
 }
 
 func optionalString(obj map[string]any, key string) *string {

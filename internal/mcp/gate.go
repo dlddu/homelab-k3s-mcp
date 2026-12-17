@@ -205,6 +205,20 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).pocketAideNotificationSend,
 	},
+	"pocket_aide_chat_presence_get": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "reads whether the owner is on PocketAide's chat screen; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).pocketAideChatPresenceGet,
+	},
+	"pocket_aide_chat_diagnostics_get": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "reads the owner's recent PocketAide chat gesture events; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).pocketAideChatDiagnosticsGet,
+	},
 	"drop_token_issue": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
@@ -233,6 +247,20 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).opensearchDocumentDelete,
 	},
+	"db_query": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "reads a docstore SQL database; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).dbQuery,
+	},
+	"db_exec": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "writes a docstore SQL database; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).dbExec,
+	},
 	"session_create": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
@@ -253,6 +281,13 @@ var toolRegistry = map[string]toolEntry{
 			reason: "recovers a session through the session platform API; reaches no kubernetes resource",
 		}},
 		handle: (*Handler).sessionRecover,
+	},
+	"session_github_credentials_install": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "has a session's own pod install a GitHub token through the session platform API; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).sessionGitHubCredentialsInstall,
 	},
 	"session_archive": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{

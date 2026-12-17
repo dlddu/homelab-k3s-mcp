@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dlddu/homelab-k3s-mcp/internal/admin"
 	"github.com/dlddu/homelab-k3s-mcp/internal/approvalgate"
 	"github.com/dlddu/homelab-k3s-mcp/internal/auth"
 	"github.com/dlddu/homelab-k3s-mcp/internal/awsconfig"
@@ -27,6 +28,7 @@ import (
 	"github.com/dlddu/homelab-k3s-mcp/internal/server"
 	"github.com/dlddu/homelab-k3s-mcp/internal/sessionplatform"
 	"github.com/dlddu/homelab-k3s-mcp/internal/telemetry"
+	"github.com/dlddu/homelab-k3s-mcp/internal/tenancy"
 	"github.com/dlddu/homelab-k3s-mcp/internal/version"
 )
 
@@ -82,7 +84,7 @@ func main() {
 	ghSvc := buildGitHubService()
 	awsSvc := buildAWSService(ctx)
 	grafanaSvc := buildGrafanaService()
-	osSvc := buildOpenSearchService(ctx)
+	osSvc, adminHandler := buildOpenSearchService(ctx)
 	sessionSvc := buildSessionPlatformService()
 	pocketAideSvc := buildPocketAideService()
 	dropSvc := buildDropService()
@@ -97,12 +99,13 @@ func main() {
 	app := server.App(authCfg, k8sSvc, ghSvc, awsSvc, grafanaSvc, osSvc, sessionSvc,
 		mcp.WithGate(gate, gatedKinds), mcp.WithGateReader(gateReader),
 		mcp.WithGateCollectionReader(gateCollectionReader), mcp.WithEventSink(sink),
-		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc))
+		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc), mcp.WithSQL(osSvc))
 	srv := &http.Server{
 		Addr:    addr,
 		Handler: telemetry.Handler(app, "/healthz", "/readyz"),
 	}
 	metricsSrv := buildMetricsServer(surface)
+	adminSrv := buildAdminServer(adminHandler)
 
 	shutdownCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -123,6 +126,14 @@ func main() {
 			}
 		}()
 	}
+	if adminSrv != nil {
+		go func() {
+			slog.Info("admin listening", "addr", adminSrv.Addr)
+			if err := adminSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("admin listener failed; the admin page is off, /mcp is unaffected", "error", err)
+			}
+		}()
+	}
 
 	<-shutdownCtx.Done()
 	slog.Info("shutdown signal received")
@@ -134,6 +145,9 @@ func main() {
 	}
 	if metricsSrv != nil {
 		_ = metricsSrv.Shutdown(timeoutCtx)
+	}
+	if adminSrv != nil {
+		_ = adminSrv.Shutdown(timeoutCtx)
 	}
 	if err := shutdownTracing(timeoutCtx); err != nil {
 		slog.Error("tracing shutdown failed", "error", err)
@@ -213,18 +227,39 @@ func buildAWSService(ctx context.Context) awsconfig.Service {
 	return client
 }
 
-func buildOpenSearchService(ctx context.Context) opensearch.Service {
+// buildOpenSearchService also returns the admin page's handler, nil when there
+// are no tenants to manage.
+func buildOpenSearchService(ctx context.Context) (openSearchBackend, http.Handler) {
 	client, err := opensearch.FromEnv(ctx)
 	if err != nil {
 		slog.Error("failed to initialize opensearch client; tools will return errors", "error", err)
-		return opensearch.NewUnavailable(err.Error())
+		return opensearch.NewUnavailable(err.Error()), nil
 	}
 	if client == nil {
-		slog.Warn("OPENSEARCH_ENDPOINT not set: opensearch tools will return errors")
-		return opensearch.NewUnavailable("")
+		slog.Warn("OPENSEARCH_ENDPOINT not set: opensearch_* and db_* tools will return errors")
+		return opensearch.NewUnavailable(""), nil
 	}
-	slog.Info("opensearch integration loaded", "auth", client.AuthMode())
-	return client
+	slog.Info("opensearch integration loaded", "auth", client.AuthMode(), "tenancy", client.Tenanted())
+	if !client.Tenanted() {
+		slog.Warn("OPENSEARCH_TENANCY is off: every caller shares one set of documents")
+		return client, nil
+	}
+	registry := tenancy.NewRegistry(client)
+	return tenancy.NewBackend(client, registry), admin.Handler(registry, client)
+}
+
+func buildAdminServer(handler http.Handler) *http.Server {
+	addr := os.Getenv("ADMIN_LISTEN_ADDR")
+	if addr == "" || handler == nil {
+		slog.Info("admin page is off", "listen_addr", addr)
+		return nil
+	}
+	return &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+}
+
+type openSearchBackend interface {
+	opensearch.Service
+	opensearch.SQLService
 }
 
 func buildSessionPlatformService() sessionplatform.Service {
@@ -234,7 +269,7 @@ func buildSessionPlatformService() sessionplatform.Service {
 		return sessionplatform.NewUnavailable(err.Error())
 	}
 	if client == nil {
-		slog.Warn("SESSION_PLATFORM_ENDPOINT not set: session_create, session_list, session_read, session_write, session_delete, session_recover, session_archive and session_restore tools will return errors")
+		slog.Warn("SESSION_PLATFORM_ENDPOINT not set: session_create, session_list, session_read, session_write, session_delete, session_recover, session_archive, session_restore and session_github_credentials_install tools will return errors")
 		return sessionplatform.NewUnavailable("")
 	}
 	slog.Info("session platform integration loaded")
@@ -244,11 +279,11 @@ func buildSessionPlatformService() sessionplatform.Service {
 func buildPocketAideService() pocketaide.Service {
 	client, err := pocketaide.FromEnv()
 	if err != nil {
-		slog.Error("failed to initialize pocket-aide client; pocket_aide_notification_send and github_commit_status_request will return errors", "error", err)
+		slog.Error("failed to initialize pocket-aide client; pocket_aide_notification_send, pocket_aide_chat_presence_get, pocket_aide_chat_diagnostics_get and github_commit_status_request will return errors", "error", err)
 		return pocketaide.NewUnavailable(err.Error())
 	}
 	if client == nil {
-		slog.Warn("APPROVAL_GATE_URL not set: pocket_aide_notification_send and github_commit_status_request tools will return errors")
+		slog.Warn("APPROVAL_GATE_URL not set: pocket_aide_notification_send, pocket_aide_chat_presence_get, pocket_aide_chat_diagnostics_get and github_commit_status_request tools will return errors")
 		return pocketaide.NewUnavailable("")
 	}
 	slog.Info("pocket-aide notifications enabled")
