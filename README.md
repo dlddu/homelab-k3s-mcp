@@ -102,6 +102,18 @@ Notes:
   logs only the count of configured keys.
 - **Rotation.** Add the new key, roll clients over, then drop the old key.
 
+### docstore tenants (`opensearch_*`, `db_*`)
+
+These tools work inside the docstore tenant assigned to the caller, and refuse a
+caller that has none. Assignments live in a docstore database and are managed on
+the admin page, served on its own listener when `ADMIN_LISTEN_ADDR` is set
+(production: `0.0.0.0:8081`). The page has no login of its own: only route to it
+behind one. A refused caller shows up there waiting for a tenant.
+A SQL database belongs to the tenant that created it; the page can open it to
+others read-only or read-write, under the same name.
+`OPENSEARCH_TENANCY=off` turns all of this off for a backend without tenants
+(OpenSearch). See [`docs/prd-docstore-tenancy.md`](docs/prd-docstore-tenancy.md).
+
 ### GitHub Actions OIDC (`MCP_GITHUB_OIDC_*`)
 
 A workflow asks GitHub for a short-lived OIDC token and presents it as the
