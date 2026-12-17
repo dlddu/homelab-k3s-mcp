@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>docstore 테넌트 관리</title>
+<style>
+  :root { color-scheme: light dark;
+    --bg: #fbfbfa; --card: #fff; --fg: #1d1f21; --muted: #64686d; --line: #dfe1e3;
+    --accent: #1f5fbf; --on-accent: #fff; --warn: #8a4b00; --warn-bg: #fff4e2; --warn-line: #eccf9f;
+    --bad: #a32020; --ok: #1d6b3a; --mono: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  @media (prefers-color-scheme: dark) { :root {
+    --bg: #151617; --card: #1d1f21; --fg: #e8e9ea; --muted: #a0a5aa; --line: #34383c;
+    --accent: #7eb0ff; --on-accent: #10233f; --warn: #ffcf8a; --warn-bg: #2d2415; --warn-line: #5c4720;
+    --bad: #ff9c9c; --ok: #8ad7a6; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.55 system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+  main { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+  h1 { font-size: 1.35rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.05rem; margin: 2.25rem 0 .25rem; }
+  p { margin: .25rem 0 .75rem; } .muted { color: var(--muted); font-size: .9rem; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .9rem; margin: .6rem 0; }
+  .card.waiting { background: var(--warn-bg); border-color: var(--warn-line); }
+  .id { font: .88rem/1.45 var(--mono); overflow-wrap: anywhere; }
+  .facts { color: var(--muted); font-size: .88rem; margin: .15rem 0 .65rem; }
+  .waiting .facts { color: var(--warn); }
+  .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
+  label { display: grid; gap: .2rem; font-size: .85rem; color: var(--muted); flex: 1 1 9rem; min-width: 0; }
+  input, select, button { font: inherit; min-height: 2.75rem; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--card); color: var(--fg); padding: .4rem .7rem; width: 100%; }
+  button { width: auto; cursor: pointer; }
+  button.save { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  button.drop { color: var(--bad); background: none; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .share + .share { margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--line); }
+  form.drop { margin-top: .5rem; }
+  .msg { border-left: 4px solid var(--ok); padding: .5rem .8rem; background: var(--card); }
+  .msg.bad { border-color: var(--bad); overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <h1>docstore 테넌트 관리</h1>
+  <p class="muted">호출한 신원에 배정된 테넌트에서만 <code>opensearch_*</code>·<code>db_*</code> 도구가 동작합니다. 바꾼 내용은 다음 호출부터 적용됩니다.</p>
+  {{with .Problem}}<p class="msg bad" role="alert">{{.}}</p>{{end}}
+  {{with .Notice}}<p class="msg" role="status">{{.}}</p>{{end}}
+
+  <h2>배정 대기</h2>
+  {{range .Unassigned}}
+  <section class="card waiting">
+    <div class="id">{{.Identity}}</div>
+    <div class="facts">{{with .Label}}{{.}} · {{end}}{{if .Refused}}거부 {{.Refused}}회 · 마지막 {{when .LastRefusedAt}}{{else}}거부된 호출 없음{{end}}</div>
+    {{template "assign" (assignForm . $.TenantNames)}}
+  </section>
+  {{else}}<p class="muted">테넌트가 없어 거부된 신원이 없습니다.</p>{{end}}
+
+  <h2>배정된 신원</h2>
+  {{range .Assigned}}
+  <section class="card">
+    <div class="id">{{.Identity}}</div>
+    <div class="facts">{{with .Label}}{{.}} · {{end}}테넌트 {{.Tenant}}</div>
+    {{template "assign" (assignForm . $.TenantNames)}}
+  </section>
+  {{else}}<p class="muted">아직 없습니다. 배정이 없는 신원의 호출은 모두 거부됩니다.</p>{{end}}
+
+  <h2>테넌트</h2>
+  {{range .Tenants}}
+  <section class="card">
+    <div class="id">{{.Name}}</div>
+    <div class="facts">{{if .Registered}}신원 {{.Identities}}개{{else}}등록되지 않음, 데이터만 남아 있음{{end}} · 문서 {{.Usage.Docs}}건 · SQL DB {{len .Usage.Databases}}개{{with .Note}}<br>{{.}}{{end}}</div>
+    {{if .Removable}}<form class="drop" method="post" action="/tenants/delete">
+      <input type="hidden" name="name" value="{{.Name}}">
+      <button class="drop" aria-label="{{.Name}} 테넌트 등록 지우기">등록 지우기</button>
+      <span class="muted">데이터는 남습니다</span>
+    </form>{{end}}
+  </section>
+  {{end}}
+  <form class="card" method="post" action="/tenants">
+    <div class="row">
+      <label>새 테넌트 이름
+        <input name="name" required maxlength="64" pattern="[a-z0-9][a-z0-9_\-]*" autocapitalize="none" autocomplete="off" spellcheck="false"></label>
+      <label>메모 <input name="note" maxlength="200" autocomplete="off"></label>
+      <button class="save">추가</button>
+    </div>
+  </form>
+
+  <h2>SQL DB 공유</h2>
+  <p class="muted">DB는 처음 만든 테넌트가 소유하고 늘 읽고 쓸 수 있습니다. 다른 테넌트에 열어 주면 그 테넌트도 같은 이름으로 부릅니다.</p>
+  {{range .Databases}}{{$db := .}}
+  <section class="card">
+    <div class="id">{{.Name}}</div>
+    <div class="facts">소유 {{.Owner}}{{if not .Shares}} · 공유 안 함{{end}}</div>
+    {{range .Shares}}
+    <div class="share">
+      <form method="post" action="/shares">
+        {{template "share" .}}
+        <div class="row">
+          <label>{{.Tenant}} 테넌트의 권한
+            <select name="access">
+              <option value="read"{{if eq .Access "read"}} selected{{end}}>읽기 전용</option>
+              <option value="write"{{if eq .Access "write"}} selected{{end}}>읽기·쓰기</option>
+            </select></label>
+          <button class="save">저장</button>
+          <button class="drop" formaction="/shares/delete" aria-label="{{.Tenant}} 테넌트에 {{.Database}} 공유 해제">해제</button>
+        </div>
+      </form>
+    </div>
+    {{end}}
+    {{if .Candidates}}<form class="share" method="post" action="/shares">
+      <input type="hidden" name="owner" value="{{.Owner}}">
+      <input type="hidden" name="database" value="{{.Name}}">
+      <div class="row">
+        <label>공유할 테넌트
+          <select name="tenant" required>
+            <option value="">선택</option>
+            {{range .Candidates}}<option>{{.}}</option>{{end}}
+          </select></label>
+        <label>권한
+          <select name="access">
+            <option value="read">읽기 전용</option>
+            <option value="write">읽기·쓰기</option>
+          </select></label>
+        <button class="save">공유</button>
+      </div>
+    </form>{{else if not .Shares}}<p class="muted">공유할 수 있는 다른 테넌트가 없습니다.</p>{{end}}
+  </section>
+  {{else}}<p class="muted">아직 SQL DB가 없습니다.</p>{{end}}
+</main>
+</body>
+</html>
+{{define "assign"}}
+<form method="post" action="/identities">
+  <input type="hidden" name="identity" value="{{.Row.Identity}}">
+  <div class="row">
+    <label>테넌트
+      <select name="tenant">
+        <option value="">배정 안 함 (거부)</option>
+        {{range .Names}}<option{{if eq . $.Row.Tenant}} selected{{end}}>{{.}}</option>{{end}}
+      </select></label>
+    <label>메모 <input name="note" value="{{.Row.Note}}" maxlength="200" autocomplete="off"></label>
+    <button class="save">저장</button>
+  </div>
+</form>
+{{if not .Row.Tenant}}<form class="drop" method="post" action="/identities/delete">
+  <input type="hidden" name="identity" value="{{.Row.Identity}}">
+  <button class="drop">목록에서 지우기</button>
+</form>{{end}}
+{{end}}
+{{define "share"}}<input type="hidden" name="owner" value="{{.Owner}}">
+        <input type="hidden" name="database" value="{{.Database}}">
+        <input type="hidden" name="tenant" value="{{.Tenant}}">{{end}}

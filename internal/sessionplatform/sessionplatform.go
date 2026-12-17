@@ -149,13 +149,15 @@ type Session struct {
 }
 
 // ReadRequest carries the absolute cursor and, for a targeted turn read, the
-// opaque ticket returned by the worker's write.
+// opaque ticket returned by the worker's write or the key that write carried.
 type ReadRequest struct {
-	Offset int64  `json:"offset"`
-	Ticket string `json:"ticket,omitempty"`
+	Offset  int64  `json:"offset"`
+	Ticket  string `json:"ticket,omitempty"`
+	TurnKey string `json:"turnKey,omitempty"`
 }
 
 type TicketTurn struct {
+	TurnKey     string `json:"turn_key,omitempty"`
 	Ticket      string `json:"ticket,omitempty"`
 	Epoch       string `json:"epoch,omitempty"`
 	Seq         int    `json:"seq,omitempty"`
@@ -189,6 +191,8 @@ type ReadResult struct {
 type WriteResult struct {
 	Ticket      string  `json:"ticket,omitempty"`
 	AcceptedSeq *int    `json:"accepted_seq,omitempty"`
+	TurnKey     string  `json:"turn_key,omitempty"`
+	Replayed    bool    `json:"replayed,omitempty"`
 	Session     Session `json:"session"`
 	Path        string  `json:"path"`
 }
@@ -202,6 +206,8 @@ type WriteOptions struct {
 	// control plane judges the session's type and refuses the ask on any other
 	// workload without writing anything.
 	ToolApprovals bool
+	// TurnKey names the turn so that a resend finds it (session-platform AC-C3).
+	TurnKey string
 }
 
 type CreateRequest struct {
@@ -773,7 +779,8 @@ func (c *Client) WriteSession(ctx context.Context, id, payload string, opts Writ
 	body, err := json.Marshal(struct {
 		Payload       string `json:"payload"`
 		ToolApprovals bool   `json:"toolApprovals,omitempty"`
-	}{Payload: payload, ToolApprovals: opts.ToolApprovals})
+		TurnKey       string `json:"turnKey,omitempty"`
+	}{Payload: payload, ToolApprovals: opts.ToolApprovals, TurnKey: opts.TurnKey})
 	if err != nil {
 		return nil, apiError(fmt.Sprintf("build request: %v", err))
 	}

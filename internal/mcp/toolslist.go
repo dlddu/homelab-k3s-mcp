@@ -872,7 +872,7 @@ const toolsListJSON = `{
     },
     {
       "name": "db_query",
-      "description": "Run one read-only SQL statement on a named SQLite database kept by the docstore backend (the same server as the opensearch_* tools, which keeps SQL databases next to its indices). Provide 'database' and 'sql'; bind values with ? or ?N placeholders and 'params' (strings, numbers, booleans as 0/1, null; arrays and objects are bound as their JSON text, so json_extract works on them). Statements that would write (INSERT, UPDATE, DELETE, CREATE, ...) are refused here: use db_exec. Returns columns, rows (one array per row; blobs as {\"$base64\": ...}), row_count and truncated — rows stop at 'max_rows' (default 1000, maximum 10000) or about 1 MiB, and truncated says whether more were left. A database that does not exist yet is an error, not an empty result. Statements are interrupted after 30 seconds.",
+      "description": "Run one read-only SQL statement on a named SQLite database kept by the docstore backend (the same server as the opensearch_* tools, which keeps SQL databases next to its indices). Provide 'database' and 'sql'; bind values with ? or ?N placeholders and 'params' (strings, numbers, booleans as 0/1, null; arrays and objects are bound as their JSON text, so json_extract works on them). Statements that would write (INSERT, UPDATE, DELETE, CREATE, ...) are refused here: use db_exec. Returns columns, rows (one array per row; blobs as {\"$base64\": ...}), row_count and truncated — rows stop at 'max_rows' (default 1000, maximum 10000) or about 1 MiB, and truncated says whether more were left. A database that does not exist yet is an error, not an empty result. A database another tenant shares with the caller is read under the same name. Statements are interrupted after 30 seconds.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -907,7 +907,7 @@ const toolsListJSON = `{
     },
     {
       "name": "db_exec",
-      "description": "Change a named SQLite database kept by the docstore backend: create tables and indexes, insert, update, delete. The database is created on first use. With 'params' (an array, possibly empty) 'sql' must be exactly one statement and its ? / ?N placeholders are bound from params; without 'params' the whole text runs as a batch of statements (e.g. CREATE TABLE ...; CREATE INDEX ...;). Each call is its own unit of work: wrap several statements in BEGIN; ... COMMIT; inside one batch to make them atomic — a transaction left open when the call ends is rolled back and reported as an error, and a failing batch rolls back its own transaction. Returns rows_affected (all rows changed by the call) and last_insert_rowid. Constraint violations, syntax errors, a locked database and the 30-second statement limit come back as errors with SQLite's message. Use db_query to read rows.",
+      "description": "Change a named SQLite database kept by the docstore backend: create tables and indexes, insert, update, delete. The database is created on first use. With 'params' (an array, possibly empty) 'sql' must be exactly one statement and its ? / ?N placeholders are bound from params; without 'params' the whole text runs as a batch of statements (e.g. CREATE TABLE ...; CREATE INDEX ...;). Each call is its own unit of work: wrap several statements in BEGIN; ... COMMIT; inside one batch to make them atomic — a transaction left open when the call ends is rolled back and reported as an error, and a failing batch rolls back its own transaction. Returns rows_affected (all rows changed by the call) and last_insert_rowid. Constraint violations, syntax errors, a locked database and the 30-second statement limit come back as errors with SQLite's message. A database shared with the caller read-only is refused. Use db_query to read rows.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -974,13 +974,10 @@ const toolsListJSON = `{
           "plugins": {
             "type": "array",
             "minItems": 1,
-            "maxItems": 16,
-            "uniqueItems": true,
             "items": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+              "type": "string"
             },
-            "description": "Marketplace plugins for this session, by name in the platform marketplace without an '@marketplace' suffix (for example ['session-platform', 'development']). Omitted, only codex-chat gets default plugins (the deployment's); claude-code, codex-task and minimax-code get none. Given, it is exactly the session's plugins, replacing codex-chat's default rather than adding to it. Immutable after creation and kept across snapshot/restore. Refused by the control plane for 'shell' and 'approval-gated', and for an empty, duplicate or malformed list. A name the marketplace does not list makes a claude-code create fail and leaves a codex-chat, codex-task or minimax-code session without plugins; minimax-code gets its K3s MCP tools only from a selected plugin that declares them (mcp-servers does), so name that plugin to get them. Null is the same as omitting it, as for the other arguments."
+            "description": "Marketplace plugins for this session, by name in the platform marketplace without an '@marketplace' suffix (for example ['session-platform', 'development']). Omitted, only codex-chat gets default plugins (the deployment's); claude-code, codex-task and minimax-code get none. Given, it is exactly the session's plugins, replacing codex-chat's default rather than adding to it. Immutable after creation and kept across snapshot/restore. Refused by the control plane for 'shell' and 'approval-gated', and for a duplicate or malformed name; an empty list or a non-string entry is refused here, as an argument error, before anything is sent. A name the marketplace does not list makes a claude-code create fail and leaves a codex-chat, codex-task or minimax-code session without plugins; minimax-code gets its K3s MCP tools only from a selected plugin that declares them (mcp-servers does), so name that plugin to get them. Null is the same as omitting it, as for the other arguments."
           },
           "memoryMultiplier": {
             "type": "integer",
@@ -1030,6 +1027,11 @@ const toolsListJSON = `{
             "minLength": 1,
             "description": "Optional opaque ticket from session_write for this session. Request the corresponding turn alongside the output page."
           },
+          "turnKey": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "description": "Optional: the turnKey a session_write carried. 'turn' then answers for that write — also after the session's pod was replaced, where a ticket answers 'unknown_run'. Its state is 'queued', 'running', 'done' (with status, ended_at and, when it ended ok, final_answer), 'not_started' (taken but never run; writing the same key again queues it) or 'absent' (this session has no record of the key, which does not prove it never ran). Not together with 'ticket'."
+          },
           "offset": {
             "type": "integer",
             "minimum": 0,
@@ -1064,6 +1066,11 @@ const toolsListJSON = `{
           "toolApprovals": {
             "type": "boolean",
             "description": "Ask for the tool calls of the one 'claude-code' turn this write queues to wait for the session owner's decision. true stops the turn at every call the platform policy allows until it is decided (read them with session_tool_approvals, decide with session_tool_approval_decide); the policy's own denials are unaffected and never put to a person. It applies to this turn only — the next write without it runs the platform's own way. The control plane refuses it on a session of another workload type without activating the session. Null is the same as omitting it, as for the other arguments."
+          },
+          "turnKey": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "description": "Optional name of your own for the turn this write queues, for workload types that run prompts; a shell session refuses it. Writing the same key with the same payload again is safe: the session returns the first write's receipt with 'replayed': true instead of running the prompt twice, also after an error that left the outcome unknown and after its pod was replaced. The same key with a different payload is refused. The response echoes the key as 'turn_key'; without that echo the session runs an older image that does not keep keys, and a resend would run again. Read the result with session_read's 'turnKey'."
           }
         },
         "required": ["id", "payload"],

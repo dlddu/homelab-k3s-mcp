@@ -1642,6 +1642,9 @@ func TestSessionWriteRejectsBadArguments(t *testing.T) {
 		{name: "object payload", args: map[string]any{"id": "s-1", "payload": map[string]any{}}, want: "payload must be a string"},
 		// Anything but a bool is a mistake, not an ask the turn runs without.
 		{name: "string tool approvals", args: map[string]any{"id": "s-1", "payload": "x", "toolApprovals": "true"}, want: "toolApprovals must be a boolean"},
+		{name: "turn key with a space", args: map[string]any{"id": "s-1", "payload": "x", "turnKey": "turn 754"}, want: "turnKey must be 1..128"},
+		{name: "empty turn key", args: map[string]any{"id": "s-1", "payload": "x", "turnKey": ""}, want: "turnKey must be 1..128"},
+		{name: "numeric turn key", args: map[string]any{"id": "s-1", "payload": "x", "turnKey": 754}, want: "turnKey must be 1..128"},
 		{name: "numeric tool approvals", args: map[string]any{"id": "s-1", "payload": "x", "toolApprovals": 1}, want: "toolApprovals must be a boolean"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1924,6 +1927,37 @@ func TestSessionCreateRejectsBadArguments(t *testing.T) {
 				t.Fatalf("createCalls = %+v, want none", fake.createCalls)
 			}
 		})
+	}
+}
+
+func TestToolsListAdvertisesSessionCreatePluginsSchema(t *testing.T) {
+	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), unavailableSessionPlatform())
+	tool := findTool(t, toolsList(t, app), "session_create")
+
+	plugins, ok := at(t, tool, "inputSchema", "properties", "plugins").(map[string]any)
+	if !ok {
+		t.Fatalf("plugins schema is not an object")
+	}
+	if plugins["type"] != "array" {
+		t.Fatalf("plugins.type = %v, want array", plugins["type"])
+	}
+	if plugins["minItems"] != float64(1) {
+		t.Fatalf("plugins.minItems = %v, want 1", plugins["minItems"])
+	}
+	items, ok := plugins["items"].(map[string]any)
+	if !ok {
+		t.Fatalf("plugins.items is not an object")
+	}
+	if items["type"] != "string" {
+		t.Fatalf("plugins.items.type = %v, want string", items["type"])
+	}
+	for _, banned := range []string{"maxItems", "uniqueItems", "pattern"} {
+		if _, ok := plugins[banned]; ok {
+			t.Fatalf("plugins.%s is advertised but the control plane owns it", banned)
+		}
+	}
+	if _, ok := items["pattern"]; ok {
+		t.Fatalf("plugins.items.pattern is advertised but the control plane owns it")
 	}
 }
 
