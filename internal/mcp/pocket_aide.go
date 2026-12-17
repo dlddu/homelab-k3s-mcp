@@ -119,3 +119,112 @@ func (h *Handler) pocketAideChatDiagnosticsGet(ctx context.Context, raw json.Raw
 		"retention_seconds": res.RetentionSeconds,
 	}), nil
 }
+
+// debugSessionResult shapes one session for the agent reading it.
+//
+// Every field comes from PocketAide: this server neither classifies an
+// observation nor decides a status, and an observation naming something
+// PocketAide does not know never reaches here because PocketAide refused it.
+// The timestamps are relayed as PocketAide wrote them, so an agent can tell
+// "not polled since I asked" from "polled and nothing collected yet" without
+// this server having an opinion about either.
+func debugSessionResult(s *pocketaide.DebugSession) map[string]any {
+	observations := make([]any, 0, len(s.Observations))
+	for _, o := range s.Observations {
+		observations = append(observations, map[string]any{
+			"at":     o.At,
+			"aspect": o.Aspect,
+			"item":   o.Item,
+			"value":  o.Value,
+		})
+	}
+	out := map[string]any{
+		"id":           s.ID,
+		"requester":    s.Requester,
+		"status":       s.Status,
+		"aspects":      s.Aspects,
+		"created_at":   s.CreatedAt,
+		"expires_at":   s.ExpiresAt,
+		"observations": observations,
+		"dropped":      s.Dropped,
+	}
+	for key, value := range map[string]*string{
+		"polled_at":    s.PolledAt,
+		"activated_at": s.ActivatedAt,
+	} {
+		if value != nil {
+			out[key] = *value
+		} else {
+			out[key] = nil
+		}
+	}
+	return out
+}
+
+func (h *Handler) pocketAideDebugSessionCreate(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	obj, ok := decodeObject(raw)
+	if !ok {
+		return nil, errf(-32602, "arguments must be an object")
+	}
+	var in pocketaide.DebugSessionRequest
+	if v, present := obj["requester"]; present && v != nil {
+		s, ok := v.(string)
+		if !ok {
+			return nil, errf(-32602, "requester must be a string")
+		}
+		in.Requester = s
+	}
+	if v, present := obj["aspects"]; present && v != nil {
+		list, ok := v.([]any)
+		if !ok {
+			return nil, errf(-32602, "aspects must be an array of strings")
+		}
+		for _, item := range list {
+			s, ok := item.(string)
+			if !ok {
+				return nil, errf(-32602, "aspects must be an array of strings")
+			}
+			in.Aspects = append(in.Aspects, s)
+		}
+	}
+	if v, present := obj["ttl_seconds"]; present && v != nil {
+		n, ok := intValue(v)
+		if !ok {
+			return nil, errf(-32602, "ttl_seconds must be a whole number")
+		}
+		in.TTLSeconds = int(n)
+	}
+
+	if err := pocketaide.ValidateDebugSessionRequest(in); err != nil {
+		return toolError(ctx, err), nil
+	}
+	res, err := h.pocketAide.OpenDebugSession(ctx, in)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	return successResult(debugSessionResult(res)), nil
+}
+
+func (h *Handler) pocketAideDebugSessionGet(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	obj, ok := decodeObject(raw)
+	if !ok {
+		return nil, errf(-32602, "arguments must be an object")
+	}
+	var id string
+	if v, present := obj["id"]; present && v != nil {
+		s, ok := v.(string)
+		if !ok {
+			return nil, errf(-32602, "id must be a string")
+		}
+		id = s
+	}
+
+	if err := pocketaide.ValidateDebugSessionID(id); err != nil {
+		return toolError(ctx, err), nil
+	}
+	res, err := h.pocketAide.DebugSession(ctx, id)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	return successResult(debugSessionResult(res)), nil
+}

@@ -29,6 +29,20 @@ type fakePocketAide struct {
 	presenceCalls int
 	diagnostics   *pocketaide.ChatDiagnostics
 	diagCalls     int
+
+	opened       []pocketaide.DebugSessionRequest
+	read         []string
+	debugSession *pocketaide.DebugSession
+}
+
+func (f *fakePocketAide) OpenDebugSession(_ context.Context, in pocketaide.DebugSessionRequest) (*pocketaide.DebugSession, error) {
+	f.opened = append(f.opened, in)
+	return f.debugSession, f.err
+}
+
+func (f *fakePocketAide) DebugSession(_ context.Context, id string) (*pocketaide.DebugSession, error) {
+	f.read = append(f.read, id)
+	return f.debugSession, f.err
 }
 
 func (f *fakePocketAide) ChatPresence(context.Context) (*pocketaide.ChatPresence, error) {

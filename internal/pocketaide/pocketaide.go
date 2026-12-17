@@ -30,6 +30,7 @@ const (
 	kindUnavailable errKind = iota
 	kindInvalid
 	kindInvalidStatus
+	kindInvalidDebugSession
 	kindAPI
 )
 
@@ -47,6 +48,8 @@ func (e *Error) Error() string {
 		return "invalid notification: " + e.msg
 	case kindInvalidStatus:
 		return "invalid commit status request: " + e.msg
+	case kindInvalidDebugSession:
+		return "invalid debug session request: " + e.msg
 	default:
 		return "pocket-aide error: " + e.msg
 	}
@@ -73,6 +76,8 @@ type Service interface {
 	RequestCommitStatus(ctx context.Context, in CommitStatusRequest) (*CommitStatusTicket, error)
 	ChatPresence(ctx context.Context) (*ChatPresence, error)
 	ChatDiagnostics(ctx context.Context) (*ChatDiagnostics, error)
+	OpenDebugSession(ctx context.Context, in DebugSessionRequest) (*DebugSession, error)
+	DebugSession(ctx context.Context, id string) (*DebugSession, error)
 }
 
 // Unavailable is a Service that fails every call with the same reason.
