@@ -952,6 +952,87 @@ const toolsListJSON = `{
       }
     },
     {
+      "name": "role_get",
+      "description": "Read a role: what it is responsible for and what it always has to know. Called from a session started with role_session_start it takes no arguments and returns that session's own role at the version it was started with, plus its work type; another role or version is refused, and so is a session that has no role. Called by the owner it lists the roles and the work types routed to them, or with 'role' returns that role's content — the current version, or 'version'. Roles are changed on the homelab-k3s-mcp admin page, not through a tool.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Role name. Owner only; omit to list the roles."
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "A version of 'role'. Omitted = the current one."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Get Role",
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "role_session_start",
+      "description": "Start a session that works as a role. 'workType' names the kind of work; the server finds the role that does it and pins the session to that role's current version for as long as it lives — later versions reach only sessions started later. The role is recorded before 'prompt' is sent, so no turn runs without it; if it cannot be recorded, the new session is deleted and nothing is sent. 'prompt' is the session's first input, the same payload session_write takes (for a 'shell' session include the trailing newline); omitted, the session waits for a session_write. Answers the session with its role and version and, when a prompt was given, 'prompt' with 'sent' — false with an 'error' means the session is ready and bound but the prompt still has to go through session_write. Like session_create it waits at most about 20 seconds and then answers 'pending': true while provisioning, recording and the prompt go on; poll session_list and do not start it again. Only the owner may call it; a session is refused. role_get lists the work types. Requires a docstore with tenants and SESSION_PLATFORM_ENDPOINT on the server.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workType": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Kind of work, as role_get lists it."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Display name. Leading and trailing whitespace is trimmed; at least one non-whitespace character is required."
+          },
+          "workloadType": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Workload the session runs, as in session_create; here it has no default. Immutable after creation."
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "First input of the session, sent once its role is recorded."
+          },
+          "model": {
+            "type": "string",
+            "description": "Model for an agent session. Omit to use the platform default. Not allowed for 'shell', and refused by the control plane for a type that takes no model choice."
+          },
+          "plugins": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            },
+            "description": "Marketplace plugins for this session, as in session_create."
+          },
+          "memoryMultiplier": {
+            "type": "integer",
+            "enum": [1, 2, 4, 8],
+            "description": "Multiplies the workload container's memory, as in session_create."
+          }
+        },
+        "required": ["workType", "name", "workloadType"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Start Role Session",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "session_create",
       "description": "Create a new session-platform session. The control plane provisions a dedicated workload pod for it and waits until that pod's agent answers. This call waits at most about 20 seconds: when the pod is Ready by then it returns the session already 'active' with its 'pod', ready for session_write and session_read; when it is not (a cold image pull, or a pod waiting for a node to scale up), it returns isError=false with 'pending': true, a session whose state is 'starting', and a 'message'. Provisioning continues on the control plane after a pending answer, so do not call session_create again for it — poll session_list for the session's name, which appears there once it is active; until then session_list also reports the create under 'pendingCreates' with its state — 'starting', 'created' with the id, or 'failed' with the control plane's error (only then create it again); if nothing has changed within about 6 minutes, provisioning failed. 'workloadType' picks the workload and is fixed for the session's lifetime: 'shell' (the default) is an interactive PTY shell, and the agent types (for example 'claude-code', 'codex-chat', 'codex-task', 'minimax-code') run one prompt per write. The types available are the ones this deployment offers, read from the control plane on each call rather than fixed here; a type it does not offer is refused before anything is created, and the refusal lists the offered ones. 'model' applies to agent types only and defaults to the platform default. 'plugins' names the marketplace plugins the session gets, for the types that load them ('claude-code', 'codex-chat', 'codex-task', 'minimax-code'); omitted, a codex-chat session gets the deployment's default plugins and every other type gets none; given, the list is exactly what the session gets and replaces codex-chat's default, so list that default too to keep it. 'memoryMultiplier' (1, 2, 4 or 8) multiplies the workload container's memory request/limit over the platform default (currently 512Mi/1Gi: 2 -> 1Gi/2Gi, 4 -> 2Gi/4Gi, 8 -> 4Gi/8Gi); omitted keeps the default, applies to every workload type, is kept across snapshot/restore, and changes only through session_restore or session_recover. The deployment may run sessions above 1 on dedicated nodes, so their first pod can take longer to start. Names are not unique: calling again with the same arguments creates a second session and a second pod. A blank name, an unknown workloadType or a model on a shell session is refused without creating anything. Delete sessions you no longer need with session_delete. Requires SESSION_PLATFORM_ENDPOINT on the server.",
       "inputSchema": {

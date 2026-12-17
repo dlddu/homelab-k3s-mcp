@@ -17,9 +17,9 @@ const (
 	// DefaultTenant holds everything written before tenants existed.
 	DefaultTenant = "default"
 
-	// The assignments live in a tenant no identity can be given (tenantName
-	// refuses a leading underscore), so db_exec cannot reach them.
-	systemTenant = "_system"
+	// SystemTenant holds what the server itself keeps. No identity can be given
+	// it (tenantName refuses a leading underscore), so db_exec cannot reach it.
+	SystemTenant = "_system"
 	database     = "tenancy"
 
 	maxNote = 200
@@ -113,7 +113,7 @@ INSERT OR IGNORE INTO tenant (name, note) VALUES ('default', '테넌트 도입 �
 COMMIT;`
 
 func scoped(ctx context.Context) context.Context {
-	return opensearch.WithTenant(ctx, systemTenant)
+	return opensearch.WithTenant(ctx, SystemTenant)
 }
 
 func (r *Registry) ensure(ctx context.Context) error {
