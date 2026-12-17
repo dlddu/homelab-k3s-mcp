@@ -1348,6 +1348,68 @@ const toolsListJSON = `{
       }
     },
     {
+      "name": "pocket_aide_debug_session_create",
+      "description": "Open a debugging session on the PocketAide app (dlddu/pocket-aide) of the person who registered this server as a caller, so the app collects what it can see about itself and writes it where you can read it. Use this when you need to know what that app is actually running against — which build is installed, what the display is doing, whether the backend answers it — and cannot look at the phone. This does NOT reach the phone and does not interrupt anybody: it leaves a session that the app finds on its OWN next poll (about every 20 seconds while a signed-in app is on screen), so a successful return means the session exists and its status is \"pending\", NOT that debugging mode is on. The person sees a banner naming your requester while it is on. Read the session back with pocket_aide_debug_session_get, by the id returned here, to learn whether the app found it (status \"active\", activated_at set) and what it wrote. If the app is not open, nothing is collected until the person next opens it and the session expires unanswered — that is the expected outcome for a phone nobody is holding, not an error. Arguments: requester (required, 1-200 characters, who is asking and what for, written by you and shown to the person as your own unverified words); aspects (optional array, the groups of readings to collect — app_build, device, display, connectivity, permissions, chat_state — defaulting to every one; naming fewer makes the app read less); ttl_seconds (optional, 60 to 7200, default 900 — how long the app keeps collecting for it before the session expires and stops asking). You cannot name a person, a device or a field: the subject is fixed by the caller registration, the app may only write items PocketAide itself knows, and every value is a version string, a model name, a number or a bucket — there is no field in a debug session that message text, an address, a draft or a credential could be put into, and an item PocketAide does not recognise is dropped rather than stored. Uses the same PocketAide address and service account token as the approval gate (APPROVAL_GATE_URL).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requester": {
+            "type": "string",
+            "description": "Who is asking and what for, written by you (e.g. \"Claude Code — 채팅 긴 말풍선 탭 결함 추적\"). 1 to 200 characters after trimming. Shown to the person in the app as written; not verified.",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "aspects": {
+            "type": "array",
+            "description": "Which groups of readings to collect. Omit for every one. An aspect this PocketAide does not know is refused by PocketAide, not here.",
+            "items": {
+              "type": "string",
+              "enum": ["app_build", "device", "display", "connectivity", "permissions", "chat_state"]
+            }
+          },
+          "ttl_seconds": {
+            "type": "integer",
+            "description": "How long the app keeps collecting for this session. 60 to 7200; PocketAide's default (900) when omitted.",
+            "minimum": 60,
+            "maximum": 7200
+          }
+        },
+        "required": ["requester"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Open PocketAide Debug Session",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "pocket_aide_debug_session_get",
+      "description": "Read one debugging session on the owner's PocketAide app (dlddu/pocket-aide) back: whether the app has found it and what it has collected. Takes the id returned by pocket_aide_debug_session_create — only a session belonging to the person who registered this server as a caller can be read, and one belonging to anybody else is reported as not found rather than forbidden, because whether that id exists is not yours to learn either. Returns status (\"pending\" — created and the app has not turned debugging mode on yet; \"active\" — the app found it and is collecting; \"expired\" — past its ttl, collecting has stopped), polled_at, activated_at, observations and dropped. Read those four together: no polled_at means the app has not run since you asked (ask the person to open it); polled_at with no activated_at means the app is running and has not got to it yet (wait a poll); activated_at with an empty observations list means debugging mode is on and the first pass is still in the air; a non-zero dropped beside a short list means the app offered readings PocketAide refused, which is a version disagreement rather than a quiet phone. Each observation has at (unix milliseconds on the device), aspect (PocketAide's own classification, not the phone's), item and value — a version string, a model name, a number or a bucket, never free text. The app collects one fresh pass about every minute while the session lives, so repeated reads of a long session show readings changing over the trial. This tool only reads: it creates nothing, sends no notification and does not disturb the owner. Uses the same PocketAide address and service account token as the approval gate (APPROVAL_GATE_URL).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The debug session id returned by pocket_aide_debug_session_create.",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Get PocketAide Debug Session",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "drop_token_issue",
       "description": "Issue a short-lived API token for drop (dlddu/drop), the homelab file share that keeps files up to 30 days and hands them out by id + password. This tool ONLY issues the token: it never sends or receives file contents, and it has no file or content parameter. Do the actual upload and download yourself with curl in a shell, using the command templates returned in usage (export DROP_TOKEN once from usage.setup, then run the commands), and always save downloads to disk with -o — file bytes passing through tool arguments or results would be dumped into the conversation context and burn it, so they must move only through curl. Returns token, expires_at (call again once it passes), max_days (the longest retention a drop made with this token may ask for), base_url (where to send the curl requests), created_by and usage. Each call creates a new token on drop. Requires DROP_URL on the server.",
       "inputSchema": {

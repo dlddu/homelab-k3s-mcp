@@ -219,6 +219,20 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).pocketAideChatDiagnosticsGet,
 	},
+	"pocket_aide_debug_session_create": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "opens a debugging session on the owner's PocketAide app for it to collect into; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).pocketAideDebugSessionCreate,
+	},
+	"pocket_aide_debug_session_get": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "reads what the owner's PocketAide app collected into one debugging session; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).pocketAideDebugSessionGet,
+	},
 	"drop_token_issue": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
