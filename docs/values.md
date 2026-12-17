@@ -99,7 +99,8 @@
   되돌아가는 것은 코드 변경 없는 설정 변경이다.
 - **관련 도구**: `opensearch_search`, `opensearch_document_put`,
   `opensearch_document_delete`, `db_query`, `db_exec` (docstore 가 인덱스 옆에 두는 SQL
-  데이터베이스 — 검색보다 표가 맞는 기록용, 2026-12-10)
+  데이터베이스 — 검색보다 표가 맞는 기록용, 2026-12-10), `role_get`, `role_session_start`
+  (에이전트 역할의 지침을 버전으로 쌓고 세션을 한 버전에 묶는다, 2026-12-17)
 
 ### V5: 클러스터 내부 앱 기능의 도구화
 

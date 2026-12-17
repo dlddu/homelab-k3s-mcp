@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -50,6 +52,8 @@ type Handler struct {
 	sessionPlatform sessionplatform.Service
 	pocketAide      pocketaide.Service
 	drop            drop.Service
+	// roles is nil on a deployment that keeps none.
+	roles RoleStore
 
 	// gate is never nil — an unconfigured deployment gets a gate that refuses.
 	gate approvalgate.Gate
@@ -903,6 +907,20 @@ func sessionFields(s sessionplatform.Session) map[string]any {
 	return fields
 }
 
+var turnKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+func turnKeyArgument(obj map[string]any) (string, *rpcErr) {
+	value, present := obj["turnKey"]
+	if !present || value == nil {
+		return "", nil
+	}
+	key, ok := value.(string)
+	if !ok || !turnKeyPattern.MatchString(key) {
+		return "", errf(-32602, "turnKey must be 1..128 letters, digits, _ or -")
+	}
+	return key, nil
+}
+
 func (h *Handler) sessionRead(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
 	obj, ok := decodeObject(raw)
 	if !ok {
@@ -933,6 +951,14 @@ func (h *Handler) sessionRead(ctx context.Context, raw json.RawMessage) (any, *r
 		}
 		read.Ticket = ticket
 	}
+	turnKey, refused := turnKeyArgument(obj)
+	if refused != nil {
+		return nil, refused
+	}
+	if turnKey != "" && read.Ticket != "" {
+		return nil, errf(-32602, "name the turn by ticket or by turnKey, not both")
+	}
+	read.TurnKey = turnKey
 	if refusal := h.refuseSnapshot(ctx, *id, "read"); refusal != nil {
 		return refusal, nil
 	}
@@ -987,6 +1013,11 @@ func (h *Handler) sessionWrite(ctx context.Context, raw json.RawMessage) (any, *
 		}
 		opts.ToolApprovals = ask
 	}
+	turnKey, refused := turnKeyArgument(obj)
+	if refused != nil {
+		return nil, refused
+	}
+	opts.TurnKey = turnKey
 
 	if refusal := h.refuseSnapshot(ctx, *id, "write"); refusal != nil {
 		return refusal, nil
@@ -1003,6 +1034,12 @@ func (h *Handler) sessionWrite(ctx context.Context, raw json.RawMessage) (any, *
 	}
 	if result.AcceptedSeq != nil {
 		fields["accepted_seq"] = *result.AcceptedSeq
+	}
+	if result.TurnKey != "" {
+		fields["turn_key"] = result.TurnKey
+	}
+	if result.Replayed {
+		fields["replayed"] = true
 	}
 	return successResult(fields), nil
 }
@@ -1106,6 +1143,18 @@ func (h *Handler) sessionCreate(ctx context.Context, raw json.RawMessage) (any, 
 	if !ok {
 		return nil, errf(-32602, "arguments must be an object")
 	}
+	req, rerr := createRequestArgs(obj)
+	if rerr != nil {
+		return nil, rerr
+	}
+	return h.provision(ctx, "session_create", req, nil, func(ctx context.Context) (*sessionplatform.Session, map[string]any, error) {
+		created, err := h.sessionPlatform.CreateSession(ctx, req)
+		return created, nil, err
+	}), nil
+}
+
+// createRequestArgs reads the arguments session_create and role_session_start share.
+func createRequestArgs(obj map[string]any) (sessionplatform.CreateRequest, *rpcErr) {
 	var req sessionplatform.CreateRequest
 	for key, dst := range map[string]*string{
 		"name": &req.Name, "workloadType": &req.WorkloadType, "model": &req.Model,
@@ -1116,16 +1165,16 @@ func (h *Handler) sessionCreate(ctx context.Context, raw json.RawMessage) (any, 
 		}
 		str, ok := v.(string)
 		if !ok {
-			return nil, errf(-32602, "%s must be a string", key)
+			return req, errf(-32602, "%s must be a string", key)
 		}
 		*dst = str
 	}
 	if strings.TrimSpace(req.Name) == "" {
-		return nil, errf(-32602, "name is required and must contain a non-whitespace character")
+		return req, errf(-32602, "name is required and must contain a non-whitespace character")
 	}
 	memory, rerr := memoryMultiplierArg(obj)
 	if rerr != nil {
-		return nil, rerr
+		return req, rerr
 	}
 	if memory != nil {
 		req.MemoryMultiplier = *memory
@@ -1133,30 +1182,38 @@ func (h *Handler) sessionCreate(ctx context.Context, raw json.RawMessage) (any, 
 	if v, present := obj["plugins"]; present && v != nil {
 		list, ok := v.([]any)
 		if !ok || len(list) == 0 {
-			return nil, errf(-32602, "plugins must be a non-empty array of plugin names")
+			return req, errf(-32602, "plugins must be a non-empty array of plugin names")
 		}
 		req.Plugins = make([]string, 0, len(list))
 		for _, item := range list {
 			name, ok := item.(string)
 			if !ok {
-				return nil, errf(-32602, "plugins must be a non-empty array of plugin names")
+				return req, errf(-32602, "plugins must be a non-empty array of plugin names")
 			}
 			req.Plugins = append(req.Plugins, name)
 		}
 	}
+	return req, nil
+}
 
+// provision runs create and answers pending when it outlasts the wait. known is
+// what the answer says about the session either way; create adds what only the
+// finished session can tell, which a pending answer leaves to session_list.
+func (h *Handler) provision(ctx context.Context, tool string, req sessionplatform.CreateRequest, known map[string]any,
+	create func(context.Context) (*sessionplatform.Session, map[string]any, error)) any {
 	// Detached on purpose (AC7): when the edge cuts a slow call, a create still
 	// riding the request's context is cancelled and the control plane reclaims
 	// the half-made pod. WithoutCancel keeps the tenant identity in ctx.
 	type outcome struct {
 		session *sessionplatform.Session
+		detail  map[string]any
 		err     error
 	}
 	done := make(chan outcome, 1)
 	started := time.Now()
 	go func() {
-		created, err := h.sessionPlatform.CreateSession(context.WithoutCancel(ctx), req)
-		done <- outcome{created, err}
+		created, detail, err := create(context.WithoutCancel(ctx))
+		done <- outcome{created, detail, err}
 	}()
 
 	wait := h.sessionCreateWait
@@ -1168,9 +1225,12 @@ func (h *Handler) sessionCreate(ctx context.Context, raw json.RawMessage) (any, 
 	select {
 	case got := <-done:
 		if got.err != nil {
-			return toolError(ctx, got.err), nil
+			return toolError(ctx, got.err)
 		}
-		return successResult(map[string]any{"session": sessionFields(*got.session)}), nil
+		payload := map[string]any{"session": sessionFields(*got.session)}
+		maps.Copy(payload, known)
+		maps.Copy(payload, got.detail)
+		return successResult(payload)
 	case <-timer.C:
 	case <-ctx.Done():
 	}
@@ -1178,17 +1238,17 @@ func (h *Handler) sessionCreate(ctx context.Context, raw json.RawMessage) (any, 
 	tracked := h.creates.add(strings.TrimSpace(req.Name), req.WorkloadType, started)
 	go func() {
 		got := <-done
-		h.creates.finish(tracked, got.session, got.err)
+		h.creates.finish(tracked, got.session, got.detail, got.err)
 		elapsed := time.Since(started).Round(time.Millisecond)
 		if got.err != nil {
-			slog.Warn("session_create finished after the tool answered", "name", req.Name,
+			slog.Warn(tool+" finished after the tool answered", "name", req.Name,
 				"workloadType", req.WorkloadType, "elapsed", elapsed, "result", "error", "error", got.err.Error())
 			return
 		}
-		slog.Info("session_create finished after the tool answered", "name", req.Name,
+		slog.Info(tool+" finished after the tool answered", "name", req.Name,
 			"workloadType", req.WorkloadType, "elapsed", elapsed, "result", "success", "id", got.session.ID)
 	}()
-	return successResult(map[string]any{
+	payload := map[string]any{
 		"pending": true,
 		"session": map[string]any{
 			"name":         strings.TrimSpace(req.Name),
@@ -1196,13 +1256,15 @@ func (h *Handler) sessionCreate(ctx context.Context, raw json.RawMessage) (any, 
 			"state":        "starting",
 		},
 		"message": fmt.Sprintf("The session is still starting after %s; the control plane keeps provisioning it "+
-			"(a pod may be waiting for a node to scale up). Do not call session_create again for it — poll "+
+			"(a pod may be waiting for a node to scale up). Do not call %s again for it — poll "+
 			"session_list for a session named %q, which appears there once it is active. Until then "+
 			"session_list also reports this create under 'pendingCreates' with its state: 'starting', "+
 			"'created' with the id, or 'failed' with the control plane's error, after which it is safe to "+
 			"create again. If neither has changed within about %s, provisioning failed.",
-			wait, strings.TrimSpace(req.Name), sessionCreatePendingHorizon),
-	}), nil
+			wait, tool, strings.TrimSpace(req.Name), sessionCreatePendingHorizon),
+	}
+	maps.Copy(payload, known)
+	return successResult(payload)
 }
 
 func (h *Handler) sessionDelete(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
