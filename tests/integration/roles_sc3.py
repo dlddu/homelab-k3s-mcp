@@ -2,10 +2,9 @@
 
 검증 시나리오: test-roles.md#시나리오 3
 실행 대상: primary
-병렬 레인: session
 
 세션은 주 배포에서 시작하고, 읽기는 API 키를 쓰는 tenancy 변형에서 한다 — 운영의 세션 사이드카와
-같은 신원 종류다.
+같은 신원 종류다. 그 변형의 로컬 포트를 다른 레인도 쓰므로 레인을 선언하지 않는다.
 """
 
 from __future__ import annotations
