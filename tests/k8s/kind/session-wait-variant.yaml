@@ -13,9 +13,11 @@
 # deployment, so the tenant identity is identical and nothing about the request
 # differs except the cap.
 #
-# ci.yml applies this file after the session-platform control plane fixture; it
-# is not part of the always-on kustomize overlay, because this deployment exists
-# only for one scenario and must not race the primary one on apply.
+# ci.yml does not apply this file yet: the apply step and its rollout wait are
+# the remaining part of this slice, registered on the scenario 7 gap row of
+# docs/doc-tracker/2026-09.md. It is not part of the always-on kustomize overlay
+# because this deployment exists only for one scenario and must not race the
+# primary one on apply.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
