@@ -117,6 +117,7 @@ func TestToolsListIncludesAllTools(t *testing.T) {
 		"session_recover", "session_archive", "session_restore", "session_github_credentials_install",
 		"pocket_aide_notification_send", "pocket_aide_chat_presence_get",
 		"pocket_aide_chat_diagnostics_get", "drop_token_issue",
+		"role_get", "role_session_start",
 	}
 	if len(tools) != len(want) {
 		t.Fatalf("len(tools) = %d, want %d", len(tools), len(want))

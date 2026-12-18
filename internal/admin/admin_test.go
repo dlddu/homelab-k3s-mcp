@@ -79,7 +79,7 @@ func post(h http.Handler, path string, form url.Values, header map[string]string
 
 func TestPageShowsWaitingIdentitiesAndWhatTenantsHold(t *testing.T) {
 	rec := httptest.NewRecorder()
-	Handler(&fakeRegistry{}, fakeUsage{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/?done=zzz-injected", nil))
+	Handler(&fakeRegistry{}, fakeUsage{}, &fakeRoles{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/?done=zzz-injected", nil))
 	body := rec.Body.String()
 	for _, want := range []string{"jwt:&lt;script&gt;", "거부 3회", "문서 42건", "등록되지 않음, 데이터만 남아 있음 · 문서 7건"} {
 		if !strings.Contains(body, want) {
@@ -126,7 +126,7 @@ func TestChangesReachTheRegistry(t *testing.T) {
 		reg := &fakeRegistry{}
 		form := url.Values{"identity": {"jwt:x"}, "tenant": {"team"}, "name": {"team"}, "note": {"memo"},
 			"owner": {"default"}, "database": {"notes"}, "access": {"read"}}
-		rec := post(Handler(reg, fakeUsage{}), path, form, nil)
+		rec := post(Handler(reg, fakeUsage{}, &fakeRoles{}), path, form, nil)
 		if rec.Code != http.StatusSeeOther || len(reg.calls) != 1 || reg.calls[0] != want {
 			t.Errorf("%s: status %d, calls %q, want %q", path, rec.Code, reg.calls, want)
 		}
@@ -146,7 +146,7 @@ func TestAnotherSiteCannotPostTheForms(t *testing.T) {
 		"own origin":    {map[string]string{"Origin": "https://admin.example"}, http.StatusSeeOther},
 	} {
 		reg := &fakeRegistry{}
-		rec := post(Handler(reg, fakeUsage{}), "/tenants", url.Values{"name": {"x"}}, tc.header)
+		rec := post(Handler(reg, fakeUsage{}, &fakeRoles{}), "/tenants", url.Values{"name": {"x"}}, tc.header)
 		if rec.Code != tc.status || (len(reg.calls) == 1) != (tc.status == http.StatusSeeOther) {
 			t.Errorf("%s: status %d, calls %q", name, rec.Code, reg.calls)
 		}
@@ -161,13 +161,13 @@ func TestRefusedAndFailedChangesSayWhy(t *testing.T) {
 		{tenancy.Invalid("이름이 틀렸습니다"), http.StatusUnprocessableEntity},
 		{errors.New("docstore is down"), http.StatusBadGateway},
 	} {
-		rec := post(Handler(&fakeRegistry{err: tc.err}, fakeUsage{}), "/tenants", url.Values{"name": {"x"}}, nil)
+		rec := post(Handler(&fakeRegistry{err: tc.err}, fakeUsage{}, &fakeRoles{}), "/tenants", url.Values{"name": {"x"}}, nil)
 		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.err.Error()) {
 			t.Errorf("%v: status %d", tc.err, rec.Code)
 		}
 	}
 	rec := httptest.NewRecorder()
-	Handler(&fakeRegistry{}, fakeUsage{err: errors.New("asleep")}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	Handler(&fakeRegistry{}, fakeUsage{err: errors.New("asleep")}, &fakeRoles{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "asleep") {
 		t.Errorf("failed load: status %d", rec.Code)
 	}
