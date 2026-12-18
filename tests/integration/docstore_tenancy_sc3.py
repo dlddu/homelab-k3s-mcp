@@ -15,7 +15,6 @@ from _tenancy import (
 )
 
 async def test_docstore_tenancy_ac3_changes_apply_at_once(url, admin) -> None:
-    """AC: docstore-tenancy/AC3 — reassigning and unassigning hold from the next call on an open session."""
     assign_two_tenants(admin)
     identity = identity_of(KEY_A)
     async with open_session(url, headers=auth(KEY_A)) as session:

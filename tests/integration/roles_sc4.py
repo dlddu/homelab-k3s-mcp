@@ -17,7 +17,6 @@ START = {"workType": "any", "name": "e2e refused", "workloadType": "shell"}
 
 
 async def test_roles_ac4_other_callers_are_refused(variant: str) -> None:
-    """AC: roles/AC4 — an API key without a session gets nothing; a session without a role reads none; no session starts one."""
     async with open_session(variant, headers=auth(KEY_A)) as bare:
         for tool, arguments in (("role_get", {}), ("role_session_start", START)):
             refused = error_text(await bare.call_tool(tool, arguments))

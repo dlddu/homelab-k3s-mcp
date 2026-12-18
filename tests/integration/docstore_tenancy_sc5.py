@@ -22,7 +22,6 @@ async def rows(session) -> list:
 
 
 async def test_docstore_tenancy_ac5_shared_database(url, admin) -> None:
-    """AC: docstore-tenancy/AC5 — read-only reads and never writes, read-write does both, revoking closes it."""
     assign_two_tenants(admin)
     share = {"owner": TENANT_A, "database": DB, "tenant": TENANT_B}
     async with open_session(url, headers=auth(KEY_A)) as a, open_session(url, headers=auth(KEY_B)) as b:
