@@ -356,6 +356,9 @@ jobs:
       - name: Apply commit-status-variant fixture
         run: kubectl apply -f tests/k8s/kind/commit-status-variant.yaml
 
+      - name: Apply tenancy-variant fixture
+        run: kubectl apply -f tests/k8s/kind/tenancy-variant.yaml
+
       - name: Apply approval-variant fixture
         run: kubectl apply -f tests/k8s/kind/approval-variant.yaml
 
@@ -447,6 +450,12 @@ jobs:
 
       - name: Wait for commit-status-variant rollout
         run: kubectl -n homelab-k3s-mcp-commit-status-variant rollout status deploy/homelab-k3s-mcp-commit-status-variant --timeout=120s
+
+      - name: Wait for tenancy-variant rollout
+        run: kubectl -n homelab-k3s-mcp-tenancy-variant rollout status deploy/homelab-k3s-mcp-tenancy-variant --timeout=120s
+
+      - name: Assign the primary deployment a docstore tenant
+        run: python tests/integration/_tenancy.py
 
       - name: Wait for approval-variant rollout
         run: kubectl -n homelab-k3s-mcp-approval-variant rollout status deploy/homelab-k3s-mcp-approval-variant --timeout=120s
@@ -613,6 +622,8 @@ jobs:
           kubectl -n grafana-mock get all -o wide || true
           kubectl -n grafana-mock describe deploy/grafana-mock || true
           kubectl -n grafana-mock logs deploy/grafana-mock --tail=200 || true
+          kubectl -n homelab-k3s-mcp-tenancy-variant get all -o wide || true
+          kubectl -n homelab-k3s-mcp-tenancy-variant logs deploy/homelab-k3s-mcp-tenancy-variant --tail=200 || true
           kubectl -n docstore get all -o wide || true
           kubectl -n docstore describe deploy/docstore || true
           kubectl -n docstore logs deploy/docstore --tail=200 || true

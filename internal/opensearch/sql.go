@@ -99,7 +99,9 @@ func (c *Client) sql(ctx context.Context, database, op string, body map[string]a
 		return rerr
 	}
 	if status != http.StatusOK {
-		return requestError("%s %s: %s", op, database, backendReason(status, data))
+		err := requestError("%s %s: %s", op, database, backendReason(status, data))
+		err.backendType = backendType(data)
+		return err
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return requestError("decode %s response: %v", op, err)
@@ -110,14 +112,25 @@ func (c *Client) sql(ctx context.Context, database, op string, body map[string]a
 // backendReason keeps the backend's error type and its full reason (an SQL
 // error is only useful whole) and falls back to a body snippet.
 func backendReason(status int, data []byte) string {
-	var parsed struct {
-		Error struct {
-			Type   string `json:"type"`
-			Reason string `json:"reason"`
-		} `json:"error"`
-	}
-	if json.Unmarshal(data, &parsed) == nil && parsed.Error.Type != "" {
+	if parsed := parseBackendError(data); parsed.Error.Type != "" {
 		return fmt.Sprintf("status %d: %s: %s", status, parsed.Error.Type, parsed.Error.Reason)
 	}
 	return fmt.Sprintf("status %d: %s", status, snippet(data))
 }
+
+type backendError struct {
+	Error struct {
+		Type   string `json:"type"`
+		Reason string `json:"reason"`
+	} `json:"error"`
+}
+
+func parseBackendError(data []byte) backendError {
+	var parsed backendError
+	if json.Unmarshal(data, &parsed) != nil {
+		return backendError{}
+	}
+	return parsed
+}
+
+func backendType(data []byte) string { return parseBackendError(data).Error.Type }
