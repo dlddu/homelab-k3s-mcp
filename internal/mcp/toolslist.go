@@ -872,7 +872,7 @@ const toolsListJSON = `{
     },
     {
       "name": "db_query",
-      "description": "Run one read-only SQL statement on a named SQLite database kept by the docstore backend (the same server as the opensearch_* tools, which keeps SQL databases next to its indices). Provide 'database' and 'sql'; bind values with ? or ?N placeholders and 'params' (strings, numbers, booleans as 0/1, null; arrays and objects are bound as their JSON text, so json_extract works on them). Statements that would write (INSERT, UPDATE, DELETE, CREATE, ...) are refused here: use db_exec. Returns columns, rows (one array per row; blobs as {\"$base64\": ...}), row_count and truncated — rows stop at 'max_rows' (default 1000, maximum 10000) or about 1 MiB, and truncated says whether more were left. A database that does not exist yet is an error, not an empty result. Statements are interrupted after 30 seconds.",
+      "description": "Run one read-only SQL statement on a named SQLite database kept by the docstore backend (the same server as the opensearch_* tools, which keeps SQL databases next to its indices). Provide 'database' and 'sql'; bind values with ? or ?N placeholders and 'params' (strings, numbers, booleans as 0/1, null; arrays and objects are bound as their JSON text, so json_extract works on them). Statements that would write (INSERT, UPDATE, DELETE, CREATE, ...) are refused here: use db_exec. Returns columns, rows (one array per row; blobs as {\"$base64\": ...}), row_count and truncated — rows stop at 'max_rows' (default 1000, maximum 10000) or about 1 MiB, and truncated says whether more were left. A database that does not exist yet is an error, not an empty result. A database another tenant shares with the caller is read under the same name. Statements are interrupted after 30 seconds.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -907,7 +907,7 @@ const toolsListJSON = `{
     },
     {
       "name": "db_exec",
-      "description": "Change a named SQLite database kept by the docstore backend: create tables and indexes, insert, update, delete. The database is created on first use. With 'params' (an array, possibly empty) 'sql' must be exactly one statement and its ? / ?N placeholders are bound from params; without 'params' the whole text runs as a batch of statements (e.g. CREATE TABLE ...; CREATE INDEX ...;). Each call is its own unit of work: wrap several statements in BEGIN; ... COMMIT; inside one batch to make them atomic — a transaction left open when the call ends is rolled back and reported as an error, and a failing batch rolls back its own transaction. Returns rows_affected (all rows changed by the call) and last_insert_rowid. Constraint violations, syntax errors, a locked database and the 30-second statement limit come back as errors with SQLite's message. Use db_query to read rows.",
+      "description": "Change a named SQLite database kept by the docstore backend: create tables and indexes, insert, update, delete. The database is created on first use. With 'params' (an array, possibly empty) 'sql' must be exactly one statement and its ? / ?N placeholders are bound from params; without 'params' the whole text runs as a batch of statements (e.g. CREATE TABLE ...; CREATE INDEX ...;). Each call is its own unit of work: wrap several statements in BEGIN; ... COMMIT; inside one batch to make them atomic — a transaction left open when the call ends is rolled back and reported as an error, and a failing batch rolls back its own transaction. Returns rows_affected (all rows changed by the call) and last_insert_rowid. Constraint violations, syntax errors, a locked database and the 30-second statement limit come back as errors with SQLite's message. A database shared with the caller read-only is refused. Use db_query to read rows.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -952,6 +952,87 @@ const toolsListJSON = `{
       }
     },
     {
+      "name": "role_get",
+      "description": "Read a role: what it is responsible for and what it always has to know. Called from a session started with role_session_start it takes no arguments and returns that session's own role at the version it was started with, plus its work type; another role or version is refused, and so is a session that has no role. Called by the owner it lists the roles and the work types routed to them, or with 'role' returns that role's content — the current version, or 'version'. Roles are changed on the homelab-k3s-mcp admin page, not through a tool.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Role name. Owner only; omit to list the roles."
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "A version of 'role'. Omitted = the current one."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Get Role",
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "role_session_start",
+      "description": "Start a session that works as a role. 'workType' names the kind of work; the server finds the role that does it and pins the session to that role's current version for as long as it lives — later versions reach only sessions started later. The role is recorded before 'prompt' is sent, so no turn runs without it; if it cannot be recorded, the new session is deleted and nothing is sent. 'prompt' is the session's first input, the same payload session_write takes (for a 'shell' session include the trailing newline); omitted, the session waits for a session_write. Answers the session with its role and version and, when a prompt was given, 'prompt' with 'sent' — false with an 'error' means the session is ready and bound but the prompt still has to go through session_write. Like session_create it waits at most about 20 seconds and then answers 'pending': true while provisioning, recording and the prompt go on; poll session_list and do not start it again. Only the owner may call it; a session is refused. role_get lists the work types. Requires a docstore with tenants and SESSION_PLATFORM_ENDPOINT on the server.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workType": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Kind of work, as role_get lists it."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Display name. Leading and trailing whitespace is trimmed; at least one non-whitespace character is required."
+          },
+          "workloadType": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Workload the session runs, as in session_create; here it has no default. Immutable after creation."
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "First input of the session, sent once its role is recorded."
+          },
+          "model": {
+            "type": "string",
+            "description": "Model for an agent session. Omit to use the platform default. Not allowed for 'shell', and refused by the control plane for a type that takes no model choice."
+          },
+          "plugins": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            },
+            "description": "Marketplace plugins for this session, as in session_create."
+          },
+          "memoryMultiplier": {
+            "type": "integer",
+            "enum": [1, 2, 4, 8],
+            "description": "Multiplies the workload container's memory, as in session_create."
+          }
+        },
+        "required": ["workType", "name", "workloadType"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Start Role Session",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "session_create",
       "description": "Create a new session-platform session. The control plane provisions a dedicated workload pod for it and waits until that pod's agent answers. This call waits at most about 20 seconds: when the pod is Ready by then it returns the session already 'active' with its 'pod', ready for session_write and session_read; when it is not (a cold image pull, or a pod waiting for a node to scale up), it returns isError=false with 'pending': true, a session whose state is 'starting', and a 'message'. Provisioning continues on the control plane after a pending answer, so do not call session_create again for it — poll session_list for the session's name, which appears there once it is active; until then session_list also reports the create under 'pendingCreates' with its state — 'starting', 'created' with the id, or 'failed' with the control plane's error (only then create it again); if nothing has changed within about 6 minutes, provisioning failed. 'workloadType' picks the workload and is fixed for the session's lifetime: 'shell' (the default) is an interactive PTY shell, and the agent types (for example 'claude-code', 'codex-chat', 'codex-task', 'minimax-code') run one prompt per write. The types available are the ones this deployment offers, read from the control plane on each call rather than fixed here; a type it does not offer is refused before anything is created, and the refusal lists the offered ones. 'model' applies to agent types only and defaults to the platform default. 'plugins' names the marketplace plugins the session gets, for the types that load them ('claude-code', 'codex-chat', 'codex-task', 'minimax-code'); omitted, a codex-chat session gets the deployment's default plugins and every other type gets none; given, the list is exactly what the session gets and replaces codex-chat's default, so list that default too to keep it. 'memoryMultiplier' (1, 2, 4 or 8) multiplies the workload container's memory request/limit over the platform default (currently 512Mi/1Gi: 2 -> 1Gi/2Gi, 4 -> 2Gi/4Gi, 8 -> 4Gi/8Gi); omitted keeps the default, applies to every workload type, is kept across snapshot/restore, and changes only through session_restore or session_recover. The deployment may run sessions above 1 on dedicated nodes, so their first pod can take longer to start. Names are not unique: calling again with the same arguments creates a second session and a second pod. A blank name, an unknown workloadType or a model on a shell session is refused without creating anything. Delete sessions you no longer need with session_delete. Requires SESSION_PLATFORM_ENDPOINT on the server.",
       "inputSchema": {
@@ -974,13 +1055,10 @@ const toolsListJSON = `{
           "plugins": {
             "type": "array",
             "minItems": 1,
-            "maxItems": 16,
-            "uniqueItems": true,
             "items": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+              "type": "string"
             },
-            "description": "Marketplace plugins for this session, by name in the platform marketplace without an '@marketplace' suffix (for example ['session-platform', 'development']). Omitted, only codex-chat gets default plugins (the deployment's); claude-code, codex-task and minimax-code get none. Given, it is exactly the session's plugins, replacing codex-chat's default rather than adding to it. Immutable after creation and kept across snapshot/restore. Refused by the control plane for 'shell' and 'approval-gated', and for an empty, duplicate or malformed list. A name the marketplace does not list makes a claude-code create fail and leaves a codex-chat, codex-task or minimax-code session without plugins; minimax-code gets its K3s MCP tools only from a selected plugin that declares them (mcp-servers does), so name that plugin to get them. Null is the same as omitting it, as for the other arguments."
+            "description": "Marketplace plugins for this session, by name in the platform marketplace without an '@marketplace' suffix (for example ['session-platform', 'development']). Omitted, only codex-chat gets default plugins (the deployment's); claude-code, codex-task and minimax-code get none. Given, it is exactly the session's plugins, replacing codex-chat's default rather than adding to it. Immutable after creation and kept across snapshot/restore. Refused by the control plane for 'shell' and 'approval-gated', and for a duplicate or malformed name; an empty list or a non-string entry is refused here, as an argument error, before anything is sent. A name the marketplace does not list makes a claude-code create fail and leaves a codex-chat, codex-task or minimax-code session without plugins; minimax-code gets its K3s MCP tools only from a selected plugin that declares them (mcp-servers does), so name that plugin to get them. Null is the same as omitting it, as for the other arguments."
           },
           "memoryMultiplier": {
             "type": "integer",
@@ -1030,6 +1108,11 @@ const toolsListJSON = `{
             "minLength": 1,
             "description": "Optional opaque ticket from session_write for this session. Request the corresponding turn alongside the output page."
           },
+          "turnKey": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "description": "Optional: the turnKey a session_write carried. 'turn' then answers for that write — also after the session's pod was replaced, where a ticket answers 'unknown_run'. Its state is 'queued', 'running', 'done' (with status, ended_at and, when it ended ok, final_answer), 'not_started' (taken but never run; writing the same key again queues it) or 'absent' (this session has no record of the key, which does not prove it never ran). Not together with 'ticket'."
+          },
           "offset": {
             "type": "integer",
             "minimum": 0,
@@ -1064,6 +1147,11 @@ const toolsListJSON = `{
           "toolApprovals": {
             "type": "boolean",
             "description": "Ask for the tool calls of the one 'claude-code' turn this write queues to wait for the session owner's decision. true stops the turn at every call the platform policy allows until it is decided (read them with session_tool_approvals, decide with session_tool_approval_decide); the policy's own denials are unaffected and never put to a person. It applies to this turn only — the next write without it runs the platform's own way. The control plane refuses it on a session of another workload type without activating the session. Null is the same as omitting it, as for the other arguments."
+          },
+          "turnKey": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "description": "Optional name of your own for the turn this write queues, for workload types that run prompts; a shell session refuses it. Writing the same key with the same payload again is safe: the session returns the first write's receipt with 'replayed': true instead of running the prompt twice, also after an error that left the outcome unknown and after its pod was replaced. The same key with a different payload is refused. The response echoes the key as 'turn_key'; without that echo the session runs an older image that does not keep keys, and a resend would run again. Read the result with session_read's 'turnKey'."
           }
         },
         "required": ["id", "payload"],
