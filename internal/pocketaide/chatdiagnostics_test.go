@@ -79,6 +79,38 @@ func TestChatDiagnosticsKeepsTheGestureChainReadable(t *testing.T) {
 	}
 }
 
+// Where the press landed against the bubble, and PocketAide's report of its
+// own buffer, make the hop too. A saturated window that said nothing is how
+// the first trial became unreadable, so dropped and capacity are relayed as
+// PocketAide gave them.
+func TestChatDiagnosticsKeepsTheZoneAndTheBufferReport(t *testing.T) {
+	fake := &fakePocketAide{status: http.StatusOK, reply: `{"events":[
+      {"at":1,"kind":"pointer_down","surface":"list","zone":"below_8dp","bubble_height":"gt_2vp"},
+      {"at":2,"kind":"pointer_down","surface":"list_end_button","zone":"chip"},
+      {"at":3,"kind":"pointer_down","surface":"my_bubble","zone":"text"},
+      {"at":4,"kind":"pointer_down","surface":"link","zone":"text","target":"9f2c41ab"}
+    ],"count":4,"dropped":37,"capacity":1000,"retention_seconds":7200}`}
+	client, _ := newClient(t, fake)
+
+	res, err := client.ChatDiagnostics(context.Background())
+	if err != nil {
+		t.Fatalf("chat diagnostics: %v", err)
+	}
+	if res.Dropped != 37 || res.Capacity != 1000 {
+		t.Fatalf("buffer report = dropped %d / capacity %d, want 37 / 1000", res.Dropped, res.Capacity)
+	}
+	for i, want := range []struct{ surface, zone string }{
+		{"list", "below_8dp"},
+		{"list_end_button", "chip"},
+		{"my_bubble", "text"},
+		{"link", "text"},
+	} {
+		if res.Events[i].Surface != want.surface || res.Events[i].Zone != want.zone {
+			t.Fatalf("event %d = %s/%s, want %s/%s", i, res.Events[i].Surface, res.Events[i].Zone, want.surface, want.zone)
+		}
+	}
+}
+
 // A field PocketAide might grow later is dropped rather than relayed unread,
 // so message text or an address cannot ride along even if something upstream
 // started sending it.
