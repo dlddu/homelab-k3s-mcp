@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>역할 관리</title>
+{{template "style"}}
+</head>
+<body>
+<main>
+  {{template "nav" "roles"}}
+  <h1>역할 관리</h1>
+  <p class="muted">역할의 내용은 그 역할로 시작한 세션이 읽는 지침입니다. 바꾸면 새로 시작하는 세션부터 적용되고, 이미 시작한 세션은 시작할 때의 버전을 그대로 씁니다.</p>
+  {{with .Problem}}<p class="msg bad" role="alert">{{.}}</p>{{end}}
+  {{with .Notice}}<p class="msg" role="status">{{.}}</p>{{end}}
+
+  <h2>역할</h2>
+  {{range .Roles}}{{$role := .}}
+  <section class="card">
+    <div><strong>{{.Title}}</strong> <span class="id">{{.Name}}</span></div>
+    <div class="facts">{{if .Version}}현재 버전 {{.Version}}{{else}}아직 내용이 없음 · 이 역할로 세션을 시작할 수 없습니다{{end}}</div>
+    <details{{if .Draft}} open{{end}}>
+      <summary>{{if .Versions}}내용 고치기{{else}}내용 쓰기{{end}}</summary>
+      <form class="stack" method="post" action="/roles/versions">
+        <input type="hidden" name="role" value="{{.Name}}">
+        <input type="hidden" name="base" value="{{.Newest}}">
+        <label>내용 ({{$.MaxContent}}자까지)
+          <textarea name="content" required spellcheck="false">
+{{.Text}}</textarea></label>
+        <label>바꾼 이유 <input name="note" maxlength="200" autocomplete="off" value="{{.DraftNote}}"></label>
+        <div><button class="save">새 버전으로 저장</button></div>
+      </form>
+    </details>
+    {{if .Versions}}<details>
+      <summary>버전 {{len .Versions}}개</summary>
+      <ul class="versions">
+        {{range .Versions}}<li>
+          <a href="/roles/version?role={{.Role}}&amp;version={{.Version}}">버전 {{.Version}}</a>{{if eq .Version $role.Version}} · 현재{{end}}
+          <div class="facts">{{when .CreatedAt}}{{with .CreatedBy}} · {{.}}{{end}}{{with .Note}}<br>{{.}}{{end}}</div>
+          {{if ne .Version $role.Version}}<form method="post" action="/roles/current">
+            <input type="hidden" name="role" value="{{.Role}}">
+            <input type="hidden" name="version" value="{{.Version}}">
+            <button aria-label="{{$role.Title}} 역할을 버전 {{.Version}}(으)로 되돌리기">이 버전으로 되돌리기</button>
+          </form>{{end}}
+        </li>{{end}}
+      </ul>
+    </details>{{end}}
+    <details>
+      <summary>표시 이름{{if .Removable}}·지우기{{end}}</summary>
+      <form method="post" action="/roles">
+        <input type="hidden" name="name" value="{{.Name}}">
+        <div class="row">
+          <label>표시 이름 <input name="title" required maxlength="60" autocomplete="off" value="{{.Title}}"></label>
+          <button class="save">저장</button>
+        </div>
+      </form>
+      {{if .Removable}}<form class="drop" method="post" action="/roles/delete">
+        <input type="hidden" name="name" value="{{.Name}}">
+        <button class="drop" aria-label="{{.Title}} 역할 지우기">역할 지우기</button>
+      </form>{{end}}
+    </details>
+  </section>
+  {{else}}<p class="muted">아직 역할이 없습니다.</p>{{end}}
+  <form class="card" method="post" action="/roles">
+    <div class="row">
+      <label>새 역할 이름
+        <input name="name" required maxlength="40" pattern="[a-z0-9][a-z0-9\-]*" placeholder="chief-of-staff" autocapitalize="none" autocomplete="off" spellcheck="false"></label>
+      <label>표시 이름 <input name="title" required maxlength="60" placeholder="비서실장" autocomplete="off"></label>
+      <button class="save">추가</button>
+    </div>
+  </form>
+
+  <h2>작업 종류</h2>
+  <p class="muted">세션을 시작할 때는 작업 종류만 정하고, 어느 역할이 맡을지는 이 표가 정합니다.</p>
+  {{range .WorkTypes}}{{$work := .}}
+  <section class="card">
+    <div class="id">{{.Name}}</div>
+    <form class="stack" method="post" action="/work-types">
+      <input type="hidden" name="name" value="{{.Name}}">
+      <div class="row">
+        <label>맡는 역할
+          <select name="role">{{range $.Roles}}<option value="{{.Name}}"{{if eq .Name $work.Role}} selected{{end}}>{{.Title}}</option>{{end}}</select></label>
+        <label>설명 <input name="description" maxlength="200" autocomplete="off" value="{{.Description}}"></label>
+        <button class="save">저장</button>
+        <button class="drop" formaction="/work-types/delete" aria-label="{{.Name}} 작업 종류 지우기">지우기</button>
+      </div>
+    </form>
+  </section>
+  {{else}}<p class="muted">아직 작업 종류가 없습니다.</p>{{end}}
+  {{if .Roles}}<form class="card" method="post" action="/work-types">
+    <div class="row">
+      <label>새 작업 종류
+        <input name="name" required maxlength="40" pattern="[a-z0-9][a-z0-9\-]*" placeholder="ops-investigate" autocapitalize="none" autocomplete="off" spellcheck="false"></label>
+      <label>맡는 역할
+        <select name="role">{{range .Roles}}<option value="{{.Name}}">{{.Title}}</option>{{end}}</select></label>
+      <label>설명 <input name="description" maxlength="200" autocomplete="off"></label>
+      <button class="save">추가</button>
+    </div>
+  </form>{{end}}
+</main>
+</body>
+</html>
