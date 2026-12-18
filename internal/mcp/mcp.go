@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1265,6 +1266,23 @@ func (h *Handler) sessionDelete(ctx context.Context, raw json.RawMessage) (any, 
 	return successResult(map[string]any{"id": *id, "deleted": true}), nil
 }
 
+// memoryTiers are the memory tiers the control plane offers, mirrored here so
+// a value it would refuse is refused before any call. The list, the three
+// tools' schema enums and the refusal message are the same contract, so they
+// are written once and read from here (TestToolsListAdvertisesSessionCreate
+// pins the schema against it).
+var memoryTiers = []int64{1, 2, 4, 8, 16, 32}
+
+// memoryTiersMessage renders memoryTiers for the refusal message: "1, 2, 4, 8,
+// 16, 32".
+func memoryTiersMessage() string {
+	parts := make([]string, len(memoryTiers))
+	for i, t := range memoryTiers {
+		parts[i] = strconv.FormatInt(t, 10)
+	}
+	return strings.Join(parts, ", ")
+}
+
 // memoryMultiplierArg reads the optional memoryMultiplier of session_create,
 // session_restore and session_recover: one of the control plane's tiers.
 func memoryMultiplierArg(obj map[string]any) (*int, *rpcErr) {
@@ -1273,8 +1291,8 @@ func memoryMultiplierArg(obj map[string]any) (*int, *rpcErr) {
 		return nil, nil
 	}
 	n, ok := intValue(v)
-	if !ok || (n != 1 && n != 2 && n != 4 && n != 8) {
-		return nil, errf(-32602, "memoryMultiplier must be one of 1, 2, 4, 8")
+	if !ok || !slices.Contains(memoryTiers, n) {
+		return nil, errf(-32602, "memoryMultiplier must be one of %s", memoryTiersMessage())
 	}
 	m := int(n)
 	return &m, nil

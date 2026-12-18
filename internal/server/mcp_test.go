@@ -1766,8 +1766,13 @@ func TestToolsListAdvertisesSessionCreate(t *testing.T) {
 	if typ := at(t, create, "inputSchema", "properties", "memoryMultiplier", "type"); typ != "integer" {
 		t.Fatalf("memoryMultiplier type = %v, want integer", typ)
 	}
-	if enum := at(t, create, "inputSchema", "properties", "memoryMultiplier", "enum"); !reflect.DeepEqual(enum, []any{float64(1), float64(2), float64(4), float64(8)}) {
-		t.Fatalf("memoryMultiplier enum = %v, want [1 2 4 8]", enum)
+	// The advertised tiers are the whole allowed-value contract a caller reads
+	// before sending anything, so they must be exactly the tiers the tool
+	// accepts — no more (a caller would send a value the handler refuses) and
+	// no fewer (a usable tier would stay invisible).
+	if enum := at(t, create, "inputSchema", "properties", "memoryMultiplier", "enum"); !reflect.DeepEqual(enum,
+		[]any{float64(1), float64(2), float64(4), float64(8), float64(16), float64(32)}) {
+		t.Fatalf("memoryMultiplier enum = %v, want [1 2 4 8 16 32]", enum)
 	}
 	required, _ := at(t, create, "inputSchema", "required").([]any)
 	if len(required) != 1 || required[0] != "name" {
@@ -1851,18 +1856,43 @@ func TestSessionCreatePassesMemoryMultiplierThrough(t *testing.T) {
 	}}
 	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), fake)
 
-	body := callTool(t, app, 195, "session_create", map[string]any{
-		"name": "agent", "workloadType": "claude-code", "memoryMultiplier": 4,
-	})
-	if at(t, body, "result", "isError") != false {
-		t.Fatalf("isError = %v", at(t, body, "result", "isError"))
+	// Every tier the tool advertises, so a tier added to the enum cannot reach
+	// the control plane as a different number than the caller asked for.
+	for i, tier := range []int{1, 2, 4, 8, 16, 32} {
+		body := callTool(t, app, 195+i, "session_create", map[string]any{
+			"name": "agent", "workloadType": "claude-code", "memoryMultiplier": tier,
+		})
+		if at(t, body, "result", "isError") != false {
+			t.Fatalf("tier %d: isError = %v", tier, at(t, body, "result", "isError"))
+		}
+		// The reported session carries the tier only above 1 — tier 1 is the
+		// default and stays absent, exactly as the control plane reports it.
+		got := at(t, body, "result", "structuredContent", "session", "memoryMultiplier")
+		if tier == 1 && got != nil {
+			t.Fatalf("tier 1: session.memoryMultiplier = %v, want absent", got)
+		}
+		if tier > 1 && got != float64(tier) {
+			t.Fatalf("tier %d: session.memoryMultiplier = %v", tier, got)
+		}
+		want := sessionplatform.CreateRequest{Name: "agent", WorkloadType: "claude-code", MemoryMultiplier: tier}
+		if len(fake.createCalls) != i+1 || !reflect.DeepEqual(fake.createCalls[i], want) {
+			t.Fatalf("tier %d: createCalls = %+v, want %+v at %d", tier, fake.createCalls, want, i)
+		}
 	}
-	if got := at(t, body, "result", "structuredContent", "session", "memoryMultiplier"); got != float64(4) {
-		t.Fatalf("session.memoryMultiplier = %v, want 4", got)
+
+	// Neither neighbour of the top tier is a tier, a tier spelled as a string
+	// is not one either, and none of them may reach the control plane.
+	before := len(fake.createCalls)
+	for i, bad := range []any{3, 12, 24, 64, "16", 2.5, 0, -16, true} {
+		body := callTool(t, app, 220+i, "session_create", map[string]any{
+			"name": "agent", "workloadType": "claude-code", "memoryMultiplier": bad,
+		})
+		if message, _ := at(t, body, "error", "message").(string); !strings.Contains(message, "memoryMultiplier must be one of 1, 2, 4, 8, 16, 32") {
+			t.Fatalf("memoryMultiplier %v: error message = %q", bad, message)
+		}
 	}
-	want := sessionplatform.CreateRequest{Name: "agent", WorkloadType: "claude-code", MemoryMultiplier: 4}
-	if len(fake.createCalls) != 1 || !reflect.DeepEqual(fake.createCalls[0], want) {
-		t.Fatalf("createCalls = %+v, want one %+v", fake.createCalls, want)
+	if len(fake.createCalls) != before {
+		t.Fatalf("refused creates reached the control plane: createCalls = %+v", fake.createCalls)
 	}
 }
 
