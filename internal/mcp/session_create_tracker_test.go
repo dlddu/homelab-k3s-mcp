@@ -26,7 +26,7 @@ func TestCreateTrackerKeepsFinishedCreateForFifteenMinutes(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	tracker := &createTracker{now: func() time.Time { return now }}
 	entry := tracker.add("worker", "claude-code", now)
-	tracker.finish(entry, &sessionplatform.Session{ID: "s-late"}, nil)
+	tracker.finish(entry, &sessionplatform.Session{ID: "s-late"}, nil, nil)
 
 	got := tracker.report()
 	if len(got) != 1 {
