@@ -19,7 +19,6 @@ from _tenancy import KEY_A, auth, variant_urls
 
 
 async def test_roles_ac3_session_reads_its_pinned_role(variant: str, admin: str, role: str, session_id: str) -> None:
-    """AC: roles/AC3 — a later version does not reach a started session, which reads no other role or version."""
     async with open_session(variant, headers=in_session(session_id, auth(KEY_A))) as inside:
         before = structured(await inside.call_tool("role_get", {}))
         write_version(admin, role, 1, "바뀐 지침")

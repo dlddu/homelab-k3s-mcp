@@ -15,7 +15,6 @@ REFUSAL = "roles unavailable: OPENSEARCH_ENDPOINT is not set to a docstore with 
 
 
 async def test_roles_ac5_annotations_and_unconfigured_refusal(session) -> None:
-    """AC: roles/AC5 — role_get is advertised read-only, role_session_start is not; without a store both refuse and the server keeps serving."""
     tools = {t.name: t for t in (await session.list_tools()).tools}
     get, start = tools["role_get"].annotations, tools["role_session_start"].annotations
     assert (get.readOnlyHint, get.idempotentHint) == (True, True), get

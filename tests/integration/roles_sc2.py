@@ -29,7 +29,6 @@ async def output_of(session, session_id: str, marker: str) -> str:
 
 
 async def test_roles_ac2_started_session_has_its_role(url: str, role: str, started: dict) -> None:
-    """AC: roles/AC2 — the started session is bound to the routed role and version, and its first prompt ran."""
     assert (started["role"], started["version"], started["workType"]) == (role, 1, role), started
     assert started["prompt"]["sent"] is True, started
     session_id = started["session"]["id"]
@@ -41,7 +40,6 @@ async def test_roles_ac2_started_session_has_its_role(url: str, role: str, start
 
 
 async def test_roles_ac2_unknown_work_creates_nothing(url: str, name: str) -> None:
-    """AC: roles/AC2 — work no role does is refused before a session exists."""
     async with open_session(url) as owner:
         result = await owner.call_tool(
             "role_session_start", {"workType": "no-such-work", "name": name, "workloadType": "shell"}
