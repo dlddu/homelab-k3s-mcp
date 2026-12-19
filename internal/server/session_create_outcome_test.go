@@ -102,6 +102,10 @@ func TestSessionListReportsHowAPendingCreateEnded(t *testing.T) {
 			if got, _ := entry[tc.wantField].(string); !strings.Contains(got, tc.wantValue) {
 				t.Fatalf("%s = %q, want it to contain %q", tc.wantField, got, tc.wantValue)
 			}
+			finishedAt, _ := entry["finishedAt"].(string)
+			if _, err := time.Parse(time.RFC3339, finishedAt); err != nil {
+				t.Fatalf("finishedAt = %q, want an RFC3339 timestamp", finishedAt)
+			}
 		})
 	}
 }
