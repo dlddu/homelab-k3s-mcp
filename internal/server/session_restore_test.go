@@ -159,6 +159,9 @@ func TestSessionRestoreUnavailableReturnsToolError(t *testing.T) {
 	}
 }
 
+// prd-session-read AC2 · prd-session-write AC2: an archived session is
+// refused, nothing reaches its read or write endpoint, and the refusal names
+// session_restore.
 func TestSessionReadAndWriteRefuseAnArchivedSession(t *testing.T) {
 	for _, tc := range []struct {
 		tool string
@@ -231,47 +234,70 @@ func TestSessionRestorePassesMemoryMultiplierThrough(t *testing.T) {
 	fake := &fakeSessionPlatform{}
 	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), fake)
 
-	for i, v := range []any{8, 1} {
+	// Every tier, the two top ones included: a restore is the only way an
+	// existing session changes tier at all, so each must arrive as itself.
+	tiers := []int{8, 1, 2, 4, 16, 32}
+	for i, v := range tiers {
 		body := callTool(t, app, 330+i, "session_restore", map[string]any{"id": "s-1", "memoryMultiplier": v})
 		if at(t, body, "result", "isError") != false {
 			t.Fatalf("memoryMultiplier %v: result = %v", v, at(t, body, "result"))
 		}
 	}
-	_ = callTool(t, app, 332, "session_restore", map[string]any{"id": "s-1"})
-	if len(fake.restoreOpts) != 3 ||
-		fake.restoreOpts[0].MemoryMultiplier == nil || *fake.restoreOpts[0].MemoryMultiplier != 8 ||
-		fake.restoreOpts[1].MemoryMultiplier == nil || *fake.restoreOpts[1].MemoryMultiplier != 1 ||
-		fake.restoreOpts[2].MemoryMultiplier != nil {
-		t.Fatalf("restoreOpts = %+v, want [8 1 omitted]", fake.restoreOpts)
+	_ = callTool(t, app, 340, "session_restore", map[string]any{"id": "s-1"})
+	if len(fake.restoreOpts) != len(tiers)+1 {
+		t.Fatalf("restoreOpts = %+v, want %d entries", fake.restoreOpts, len(tiers)+1)
+	}
+	for i, want := range tiers {
+		got := fake.restoreOpts[i].MemoryMultiplier
+		if got == nil || *got != want {
+			t.Errorf("restoreOpts[%d].MemoryMultiplier = %v, want %d", i, got, want)
+		}
+	}
+	if fake.restoreOpts[len(tiers)].MemoryMultiplier != nil {
+		t.Errorf("an omitted tier forwarded %v, want nil", fake.restoreOpts[len(tiers)].MemoryMultiplier)
 	}
 
-	for _, bad := range []any{"yes", 3, 0, true} {
-		body := callTool(t, app, 333, "session_restore", map[string]any{"id": "s-1", "memoryMultiplier": bad})
-		if message, _ := at(t, body, "error", "message").(string); !strings.Contains(message, "memoryMultiplier must be one of 1, 2, 4, 8") {
+	// Neither neighbour of the top tier is a tier of its own, and a tier
+	// spelled as a string stays a refusal however valid the number is.
+	for i, bad := range []any{"yes", 3, 0, true, 12, 24, 64, "16", -32} {
+		body := callTool(t, app, 341+i, "session_restore", map[string]any{"id": "s-1", "memoryMultiplier": bad})
+		if message, _ := at(t, body, "error", "message").(string); !strings.Contains(message, "memoryMultiplier must be one of 1, 2, 4, 8, 16, 32") {
 			t.Fatalf("memoryMultiplier %v: error message = %q", bad, message)
 		}
 	}
-	if len(fake.restoreCalls) != 3 {
+	if len(fake.restoreCalls) != len(tiers)+1 {
 		t.Fatalf("refused calls reached the control plane: restoreCalls = %v", fake.restoreCalls)
 	}
 }
 
+// session_recover takes the same memoryMultiplier.
 func TestSessionRecoverPassesMemoryMultiplierThrough(t *testing.T) {
 	fake := &fakeSessionPlatform{}
 	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), fake)
 
-	body := callTool(t, app, 334, "session_recover", map[string]any{"id": "s-1", "memoryMultiplier": 4})
-	if at(t, body, "result", "isError") != false {
-		t.Fatalf("result = %v", at(t, body, "result"))
+	tiers := []int{4, 1, 2, 8, 16, 32}
+	for i, tier := range tiers {
+		body := callTool(t, app, 334+i, "session_recover", map[string]any{"id": "s-1", "memoryMultiplier": tier})
+		if at(t, body, "result", "isError") != false {
+			t.Fatalf("tier %d: result = %v", tier, at(t, body, "result"))
+		}
 	}
-	if len(fake.recoverOpts) != 1 || fake.recoverOpts[0].MemoryMultiplier == nil || *fake.recoverOpts[0].MemoryMultiplier != 4 {
-		t.Fatalf("recoverOpts = %+v, want [4]", fake.recoverOpts)
+	if len(fake.recoverOpts) != len(tiers) {
+		t.Fatalf("recoverOpts = %+v, want %d entries", fake.recoverOpts, len(tiers))
 	}
-	body = callTool(t, app, 335, "session_recover", map[string]any{"id": "s-1", "memoryMultiplier": "4"})
-	if message, _ := at(t, body, "error", "message").(string); !strings.Contains(message, "memoryMultiplier must be one of 1, 2, 4, 8") {
-		t.Fatalf("error message = %q", message)
+	for i, want := range tiers {
+		got := fake.recoverOpts[i].MemoryMultiplier
+		if got == nil || *got != want {
+			t.Errorf("recoverOpts[%d].MemoryMultiplier = %v, want %d", i, got, want)
+		}
 	}
-	if len(fake.recoverCalls) != 1 {
-		t.Fatalf("refused call reached the control plane: recoverCalls = %v", fake.recoverCalls)
+	for i, bad := range []any{"4", 24, 64, "16", 3} {
+		body := callTool(t, app, 350+i, "session_recover", map[string]any{"id": "s-1", "memoryMultiplier": bad})
+		if message, _ := at(t, body, "error", "message").(string); !strings.Contains(message, "memoryMultiplier must be one of 1, 2, 4, 8, 16, 32") {
+			t.Fatalf("memoryMultiplier %v: error message = %q", bad, message)
+		}
+	}
+	if len(fake.recoverCalls) != len(tiers) {
+		t.Fatalf("refused calls reached the control plane: recoverCalls = %v", fake.recoverCalls)
 	}
 }

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"maps"
 	"sync"
 	"time"
 
@@ -15,7 +16,10 @@ const (
 	trackedCreateAbandon = time.Hour
 )
 
-// It is memory only: a restart of this server forgets them.
+// createTracker remembers the session_create calls this server answered
+// pending, and how they ended, so session_list can tell a create still
+// provisioning from one that failed after the caller left (AC7). It is memory
+// only: a restart of this server forgets them.
 type createTracker struct {
 	mu      sync.Mutex
 	entries []*trackedCreate
@@ -28,6 +32,7 @@ type trackedCreate struct {
 	startedAt    time.Time
 	finishedAt   time.Time
 	id           string
+	detail       map[string]any
 	err          string
 }
 
@@ -35,6 +40,7 @@ func newCreateTracker() *createTracker {
 	return &createTracker{now: time.Now}
 }
 
+// A nil tracker (a Handler built without NewHandler) tracks nothing.
 func (t *createTracker) add(name, workloadType string, startedAt time.Time) *trackedCreate {
 	if t == nil {
 		return nil
@@ -46,7 +52,7 @@ func (t *createTracker) add(name, workloadType string, startedAt time.Time) *tra
 	return entry
 }
 
-func (t *createTracker) finish(entry *trackedCreate, created *sessionplatform.Session, err error) {
+func (t *createTracker) finish(entry *trackedCreate, created *sessionplatform.Session, detail map[string]any, err error) {
 	if t == nil || entry == nil {
 		return
 	}
@@ -58,8 +64,10 @@ func (t *createTracker) finish(entry *trackedCreate, created *sessionplatform.Se
 		return
 	}
 	entry.id = created.ID
+	entry.detail = detail
 }
 
+// report prunes expired entries and returns the rest, oldest first.
 func (t *createTracker) report() []any {
 	if t == nil {
 		return nil
@@ -90,6 +98,7 @@ func (t *createTracker) report() []any {
 			item["error"] = e.err
 			item["finishedAt"] = e.finishedAt.UTC().Format(time.RFC3339)
 		default:
+			maps.Copy(item, e.detail)
 			item["state"] = "created"
 			item["id"] = e.id
 			item["finishedAt"] = e.finishedAt.UTC().Format(time.RFC3339)
