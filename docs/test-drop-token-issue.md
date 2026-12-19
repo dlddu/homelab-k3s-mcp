@@ -11,8 +11,9 @@
 > **자동화 상태**: 도구 계층은 구현·검증됐다 — 아래 "자동화" 필드의 Go 단위는 실재하는 테스트 이름이다.
 > 통합 e2e 는 kind 에 띄운 **실물 drop**(`tests/k8s/kind/drop.yaml`, 모킹 없음)을 상대로 돈다. kind 에는
 > Traefik·Sablier 가 없으므로 kind 오버레이가 `DROP_URL` 을 drop Service 로 바로 돌리고, 러너는 포트포워드로
-> drop 에 닿아 도구가 돌려준 curl 견본을 `base_url` 만 바꿔 그대로 실행한다. 시나리오 4 의 401·403·502 는
-> 그 상태를 만드는 변형 배포가 하네스에 없어 지금은 Go 단위만 잰다(`(미작성)`).
+> drop 에 닿아 도구가 돌려준 curl 견본을 `base_url` 만 바꿔 그대로 실행한다. 시나리오 4 의 401·403·502 는 그 상태를 만드는 변형 배포 세 개가
+> 하네스에 있어 이제 통합 e2e 도 본다(아래 `자동화` 참조). 400·503·500 과 201 인데 토큰이 없는
+> 경우는 그 상태를 배포 구성만으로 만들 수 없어 Go 단위가 계속 잰다.
 
 ## 테스트 시나리오
 
@@ -66,7 +67,7 @@
 - **검증 AC**: AC5
 - **자동화**: Go 단위 `internal/drop/drop_test.go` (`TestIssueTokenExplainsEachRefusal`,
   `TestIssueTokenRejectsA201WithoutAToken`) + `internal/server/drop_test.go`
-  (`TestDropTokenIssueSurfacesDropRefusal`) + 통합 (미작성)
+  (`TestDropTokenIssueSurfacesDropRefusal`) + 통합 `tests/integration/drop_token_issue_sc4.py`
 
 ### 시나리오 5: 미설정 시 도구 에러
 - **사전 조건**: `DROP_URL` 미설정
