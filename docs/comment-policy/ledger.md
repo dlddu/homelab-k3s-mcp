@@ -134,6 +134,7 @@
 | 2026-11-16 | `internal/sessionplatform/tool_approvals_test.go` | 12 | `720ceecae3be` | — | 등록 — 2026-11-16 턴 중 도구 승인 도구 둘(`session_tool_approvals`·`session_tool_approval_decide`)이 새로 둔 파일. 필요성 기준 판정 대기. |
 
 
+| 2026-12-19 | `tests/integration/session_tool_approvals_sc5.py` | 4 | `c1ca98f66928` | — | **등록 2026-12-19**(턴 중 도구 승인 — 시나리오 5 전용 e2e 신설): 미설정 좌석이 두 도구를 각각 거부하는 이유와 온전한 인자를 쓰는 이유를 적은 줄 주석 4줄. 판정하지 않았다 — 판정 축 `—`. |
 ## docstring 판정 이력
 
 | 판정일 | 범위 | docstring 줄 | 지문 | 판정 축 | 결과 |
@@ -188,6 +189,7 @@
 | 2026-11-12 | `tests/integration/session_archive_sc3.py` · `tests/integration/session_archive_sc4.py` · `tests/integration/session_archive_sc5.py` | 5 | `124bcdc08087` | — | `session_archive` 신설 PR — 시나리오 3·4·5 전용 e2e 로 들어온 새 파일. 아직 판정하지 않았다. |
 | 2026-11-13 | `tests/integration/session_restore_sc3.py` · `tests/integration/session_restore_sc4.py` · `tests/integration/session_restore_sc5.py` | 5 | `9e8523e22b41` | — | `session_restore` 신설 PR — 시나리오 3·4·5 전용 e2e 로 들어온 새 파일. 아직 판정하지 않았다. |
 
+| 2026-12-19 | `tests/integration/session_tool_approvals_sc3.py` · `tests/integration/session_tool_approvals_sc5.py` · `tests/integration/session_tool_approvals_sc6.py` | 39 | `184ed8e8a99a` | — | **등록 2026-12-19**(턴 중 도구 승인 — 시나리오 3·5·6 전용 e2e 신설): 세 전용 파일의 모듈·케이스 docstring(검증 시나리오 선언과 그 근거 서술). 판정하지 않았다 — 판정 축 `—`. |
 ## 줄 끝 주석 판정 이력
 
 | 판정일 | 범위 | 줄 끝 주석 줄 | 지문 | 판정 축 | 결과 |
