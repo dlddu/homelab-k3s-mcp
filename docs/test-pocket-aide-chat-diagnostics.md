@@ -9,12 +9,10 @@
 - AC6: 모르는 필드는 버린다 (PRD: pocket_aide_chat_diagnostics_get)
 
 > **자동화 상태**: 도구 계층은 구현·검증됐다 — 아래 "자동화" 필드의 Go 단위는 실재하는 테스트
-> 이름이고 전부 통과한다(모의 상대 `httptest` 로 검증). 통합 e2e 는 **여섯 시나리오 모두 `(미작성)`**
-> 이고, 그 이유는 픽스처 핀이다: `POCKET_AIDE_SHA` 가 가리키는 판에
-> `GET /api/external/chat-diagnostics` 가 아직 없어 실물 상대가 404 만 답한다(그 경로와 앱 계측은
-> `dlddu/pocket-aide` 쪽 변경이고, 이 글을 쓰는 시점에 그 저장소의 **로컬 변경으로만** 존재한다).
-> 핀이 그 경로를 담은 판으로 올라가면 시나리오 1·2·3·4 가 통합으로 닫힌다.
->
+> 이름이고 전부 통과한다(모의 상대 `httptest` 로 검증). 통합 e2e 는 **시나리오 2·3 이 전용 파일로 닫혔고 나머지 넷은 `(미작성)`** 이다 —
+> 남은 넷의 이유는 핀 뒤의 벽(사용자 토큰 경로·구 버전 대조 배포·주입기 부재)이다: `POCKET_AIDE_SHA` 는 `0e30546` 으로 올라가
+> `GET /api/external/chat-diagnostics` 가 실물에 있다. 시나리오 1 은 사용자 토큰 경로, 시나리오 4 는 구 버전 대조 배포,
+> 시나리오 6 은 주입기를 기다린다.
 > **관측 밖**: 실제 손가락이 긴/짧은 말풍선에서 어떤 사슬을 남기는지는 Android 실행이 필요하고,
 > 이 저장소의 검증 범위가 아니다. 그쪽은 `dlddu/pocket-aide` 의 계측 테스트가 맡는다 — 이 도구의
 > 시험은 **모의 사슬이 손실 없이 호출자까지 오는지**까지다.
@@ -44,8 +42,7 @@
 - **사전 조건**: 그 사용자의 버퍼가 비어 있다(아직 아무 제스처도 없거나 창이 지났다).
 - **절차**: 같은 호출.
 - **기대**: `events` 가 **빈 배열**이고 `count: 0`, `isError: false`. 실패도 아니고 없는 필드도 아니다.
-- **자동화**: Go 단위 — `TestPocketAideChatDiagnosticsGetReportsAnEmptyBuffer`,
-  `TestChatDiagnosticsReportsAnEmptyBufferAsEmpty`. 통합 e2e: (미작성 — 픽스처 핀)
+- **자동화**: Go 단위 — `TestPocketAideChatDiagnosticsGetReportsAnEmptyBuffer`, `TestChatDiagnosticsReportsAnEmptyBufferAsEmpty`. 통합 e2e: `tests/integration/pocket_aide_chat_diagnostics_sc2.py`
 - **검증 대상 AC**: AC2
 
 ### 시나리오 3: 남의 기록·다른 세션·임의 로그를 고를 수 없다
@@ -56,8 +53,7 @@
   가지 않는다.** `{}` 는 정상 수행되고 상대 호출이 정확히 1건이다. `tools/list` 의 스키마는 속성 0 ·
   `additionalProperties: false` 이고, 설명에 「다른 사람·세션의 이벤트를 물을 수 없다」와 「범용 로그
   조회가 아니다」가 적혀 있다.
-- **자동화**: Go 단위 — `TestPocketAideChatDiagnosticsGetTakesNoArguments`,
-  `TestToolsListAdvertisesPocketAideChatDiagnosticsGet`. 통합 e2e: (미작성 — 픽스처 핀)
+- **자동화**: Go 단위 — `TestPocketAideChatDiagnosticsGetTakesNoArguments`, `TestToolsListAdvertisesPocketAideChatDiagnosticsGet`. 통합 e2e: `tests/integration/pocket_aide_chat_diagnostics_sc3.py`
 - **검증 대상 AC**: AC3
 
 ### 시나리오 4: 거부 사유가 구분돼 온다
