@@ -9,7 +9,8 @@
 - AC6: 조회는 수동적이고 결정은 파괴적이라고 표기한다 (PRD: session_tool_approvals)
 
 > **자동화 상태**: 도구 계층은 구현·검증됐다 — 아래 "자동화" 필드의 Go 단위는 실재하는 테스트
-> 이름이다. 통합 e2e는 모두 `(미작성)`이고, 그 표기는 `tests/integration/check_ac_mapping.py`가
+> 이름이다. 통합 e2e는 여섯 시나리오 가운데 셋(시나리오 3·5·6)이 전용 파일로 작성됐고, 남은
+> 셋(시나리오 1·2·4)에는 아직 통합 e2e가 없다 — 그 공백은 `tests/integration/check_ac_mapping.py`가
 > 실측 파일 집합과 대조해 CI에서 강제한다. 잔여 공백과 그 **선행 조건**은
 > `docs/doc-tracker/`의 AC ↔ e2e 1:1 렌즈가 단일 사실 원천이다 — 여기에 개수를 다시 적지 않는다.
 > 이 흐름의 e2e에 필요한 선행은 하나로 모인다: **두 번째 행위자**. 턴이 호출을 올려 둔 동안
@@ -50,7 +51,7 @@
 - **자동화**: Go 단위 `internal/server/session_tool_approvals_test.go`
   (`TestSessionToolApprovalDecideRejectsUnboundDecisions` — 거부마다 제어면 호출 0건을 함께
   단언한다, `TestSessionToolApprovalToolsAreDeclared` — 스키마의 `required`와 `enum`) +
-  통합 `(미작성)`
+  통합 `tests/integration/session_tool_approvals_sc3.py`
 
 ### 시나리오 4: 거부가 구분되어 전달된다
 - **사전 조건**: 제어면이 404·409·422를 돌려주는 상황
@@ -71,7 +72,7 @@
   서버와 다른 도구는 계속 동작한다.
 - **검증 AC**: AC5
 - **자동화**: Go 단위 `internal/server/session_tool_approvals_test.go`
-  (`TestSessionToolApprovalsNeedTheControlPlane`) + 통합 `(미작성)`
+  (`TestSessionToolApprovalsNeedTheControlPlane`) + 통합 `tests/integration/session_tool_approvals_sc5.py`
 
 ### 시나리오 6: 표면의 표기
 - **사전 조건**: 없음
@@ -81,4 +82,4 @@
   `idempotentHint=false`다.
 - **검증 AC**: AC6
 - **자동화**: Go 단위 `internal/server/session_tool_approvals_test.go`
-  (`TestSessionToolApprovalToolsAreDeclared`) + 통합 `(미작성)`
+  (`TestSessionToolApprovalToolsAreDeclared`) + 통합 `tests/integration/session_tool_approvals_sc6.py`
