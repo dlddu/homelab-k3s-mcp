@@ -1,5 +1,4 @@
-"""Deployed-server e2e for github-app-installation-token/AC5 (statuses write/read).
-
+"""
 검증 시나리오: test-github-app-installation-token.md#시나리오 5
 실행 대상: primary
 병렬 레인: github-app
@@ -32,8 +31,7 @@ MOCK_URL = os.environ.get("GITHUB_MOCK_URL", "http://127.0.0.1:8093").rstrip("/"
 
 
 def reset_mock(**config: Any) -> None:
-    """Clear the recorded requests and set the mock's knobs to ``config``.
-
+    """``reset_mock()`` with no arguments restores the stock mock the other
     ``reset_mock()`` with no arguments restores the stock mock the other
     github-app files expect.
     """
@@ -60,9 +58,7 @@ def refusal_text(result) -> str:
 
 
 async def test_ac5_explicit_statuses_write_is_refused(session: ClientSession) -> None:
-    """AC5 ① — an explicit ``statuses: write`` never reaches the mint call.
-
-    The refusal has to
+    """The refusal has to
     name ``github_commit_status_request`` because that is where the capability
     moved; a bare "not allowed" would leave the caller with no next step. Zero
     recorded mint requests is the load-bearing half — a server that asked for
@@ -81,7 +77,6 @@ async def test_ac5_explicit_statuses_write_is_refused(session: ClientSession) ->
 
 
 async def test_ac5_statuses_read_is_issued(session: ClientSession) -> None:
-    """AC5 ② — ``statuses: read`` is ordinary and is issued unchanged."""
     reset_mock()
     result = await session.call_tool(
         "github_app_installation_token", {"permissions": {"statuses": "read"}}
@@ -93,9 +88,7 @@ async def test_ac5_statuses_read_is_issued(session: ClientSession) -> None:
 
 
 async def test_ac5_default_downgrades_statuses_to_read(session: ClientSession) -> None:
-    """AC5 ③ — with no arguments the installation grant is downgraded, not copied.
-
-    The assertion is on the *request body*
+    """The assertion is on the *request body*
     the server sent, because "the token happens to come back with read" would
     also hold for a server that forwarded the write scope and got lucky with the
     upstream's response.
@@ -116,7 +109,6 @@ async def test_ac5_default_downgrades_statuses_to_read(session: ClientSession) -
 
 
 async def test_ac5_unreadable_installation_refuses(session: ClientSession) -> None:
-    """AC5 ④ — if the installation grant cannot be read, nothing is minted."""
     reset_mock(installation_status=500)
     result = await session.call_tool("github_app_installation_token", {})
     text = refusal_text(result)
@@ -128,9 +120,7 @@ async def test_ac5_unreadable_installation_refuses(session: ClientSession) -> No
 async def test_ac5_token_carrying_statuses_write_is_revoked(
     session: ClientSession,
 ) -> None:
-    """AC5 ⑤ — a token that comes back with ``statuses: write`` is discarded.
-
-    This is the case the request filter cannot cover: the upstream hands back
+    """This is the case the request filter cannot cover: the upstream hands back
     more than it was asked for. The token must be revoked upstream *and* must
     not reach the caller, so the whole serialized result is scanned — the token
     string leaking into a structured field would be just as bad as leaking into

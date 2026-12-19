@@ -27,8 +27,6 @@ func validDecision() ToolApprovalDecision {
 	return ToolApprovalDecision{Decision: ToolApprovalApprove, ArgsHash: testArgsHash, Epoch: testEpoch}
 }
 
-// session-platform AC-E2: the owner reads the waiting call as the model made
-// it, with the hash and the run epoch a decision has to carry back.
 func TestToolApprovalsReadsWhatWaits(t *testing.T) {
 	var method, path string
 	c := approvalClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -70,7 +68,6 @@ func TestToolApprovalsEmptyIsAList(t *testing.T) {
 	}
 }
 
-// The decision travels with all three bindings, exactly as given.
 func TestDecideToolApprovalSendsTheBindings(t *testing.T) {
 	var method, path, body string
 	c := approvalClient(t, func(w http.ResponseWriter, r *http.Request) {
