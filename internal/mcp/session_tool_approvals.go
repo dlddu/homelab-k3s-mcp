@@ -1,8 +1,3 @@
-// The session owner's side of a claude-code turn's tool approvals
-// (session-platform AC-E2, 「턴 중 도구 승인」): session_tool_approvals reads
-// what a running turn is waiting on, session_tool_approval_decide decides one
-// of those calls.
-//
 // Both are thin — the control plane and the session's own agent hold the calls
 // and bind each decision to the call it was taken on (id, argument hash, run
 // epoch). What these handlers add is the refusal of a decision that does not

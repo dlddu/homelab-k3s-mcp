@@ -1,5 +1,4 @@
-"""Deployed-server e2e for github-commit-status/AC4 (context 네임스페이스 밖은 요청하지 못한다).
-
+"""
 검증 시나리오: test-github-commit-status.md#시나리오 4
 실행 대상: primary
 병렬 레인: github-app
