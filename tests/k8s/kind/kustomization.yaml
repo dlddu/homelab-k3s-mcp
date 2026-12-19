@@ -40,6 +40,15 @@ patches:
                     value: ""
                   - name: DROP_URL
                     value: http://drop.drop.svc.cluster.local
+                  # kind 의 제어면(테넌트를 읽는 판 6a663ea)은 Authorization 헤더가
+                  # 있는 요청마다 TokenReview 로 그 토큰의 신원을 증명한다. 이 픽스처는
+                  # 테넌트를 한 개도 설정하지 않으므로(빈 문서 — 모든 bearer 호출자가
+                  # 거부된다) 토큰을 내보내는 쪽은 신원을 증명할 수 없다.
+                  # 그래서 kind 는 세션 플랫폼 테넌트 토큰을 내보내지 않는다 — 이전 핀
+                  # (b7d9f93)은 이 헤더를 무시했다. 운영(k8s/deployment.yaml)은
+                  # 그대로 토큰을 내보낸다.
+                  - name: SESSION_PLATFORM_TOKEN_FILE
+                    value: ""
 
 configMapGenerator:
   - name: homelab-k3s-mcp-oauth
