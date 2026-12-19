@@ -24,6 +24,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/dlddu/homelab-k3s-mcp/internal/eventlog"
+	"github.com/dlddu/homelab-k3s-mcp/internal/tenancy"
 	"github.com/dlddu/homelab-k3s-mcp/internal/toolscope"
 )
 
@@ -330,7 +331,7 @@ func (c *Config) RequireBearer(next http.Handler) http.Handler {
 		}
 		if index := c.apiKeyIndex(token); index != 0 {
 			slog.Debug("mcp authenticated", "method", "api_key")
-			next.ServeHTTP(w, withPrincipal(r, eventlog.Principal{Method: "api_key", ID: strconv.Itoa(index)}))
+			next.ServeHTTP(w, withPrincipal(r, eventlog.Principal{Method: "api_key", ID: strconv.Itoa(index)}, tenancy.APIKey(token, strconv.Itoa(index))))
 			return
 		}
 		if c.github != nil && c.github.issues(token) {
@@ -340,7 +341,7 @@ func (c *Config) RequireBearer(next http.Handler) http.Handler {
 				return
 			}
 			slog.Debug("mcp authenticated", "method", githubOIDCMethod)
-			r = withPrincipal(r, eventlog.Principal{Method: githubOIDCMethod, ID: grant.caller})
+			r = withPrincipal(r, eventlog.Principal{Method: githubOIDCMethod, ID: grant.caller}, tenancy.GitHubOIDC(grant.caller))
 			ctx := toolscope.With(r.Context(), grant.tools)
 			ctx = toolscope.WithTokenCaps(ctx, grant.tokenCaps)
 			ctx = toolscope.WithSelfRepository(ctx, grant.self)
@@ -353,7 +354,7 @@ func (c *Config) RequireBearer(next http.Handler) http.Handler {
 			return
 		}
 		slog.Debug("mcp authenticated", "method", "jwt")
-		next.ServeHTTP(w, withPrincipal(r, eventlog.Principal{Method: "jwt", ID: subject}))
+		next.ServeHTTP(w, withPrincipal(r, eventlog.Principal{Method: "jwt", ID: subject}, tenancy.JWT(subject)))
 	})
 }
 
@@ -417,8 +418,8 @@ func (c *Config) sink() eventlog.Sink {
 
 // withPrincipal hands the authenticated identity down the request;
 // eventlog.Principal holds why the credential itself never travels with it.
-func withPrincipal(r *http.Request, p eventlog.Principal) *http.Request {
-	return r.WithContext(eventlog.WithPrincipal(r.Context(), p))
+func withPrincipal(r *http.Request, p eventlog.Principal, id tenancy.Identity) *http.Request {
+	return r.WithContext(tenancy.WithIdentity(eventlog.WithPrincipal(r.Context(), p), id))
 }
 
 func extractBearer(r *http.Request) (token string, authErr string) {
