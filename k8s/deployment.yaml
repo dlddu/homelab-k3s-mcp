@@ -59,11 +59,18 @@ spec:
             - name: metrics
               containerPort: 9090
               protocol: TCP
+            - name: admin
+              containerPort: 8081
+              protocol: TCP
           env:
             - name: LISTEN_ADDR
               value: 0.0.0.0:3000
             - name: METRICS_LISTEN_ADDR
               value: 0.0.0.0:9090
+            # docstore 테넌트 관리 화면(prd-docstore-tenancy). 서버는 로그인을 요구하지 않는다 — 밖으로 내는
+            # 라우트는 반드시 forward-auth 뒤에 둔다(flux-cd-apps apps/homelab-k3s-mcp/ingress-route.yaml).
+            - name: ADMIN_LISTEN_ADDR
+              value: 0.0.0.0:8081
             - name: LOG_LEVEL
               value: info
             - name: POD_NAMESPACE
