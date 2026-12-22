@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -932,14 +933,18 @@ func TestCreateSessionSendsPlugins(t *testing.T) {
 func TestCreateSessionSendsMemoryMultiplier(t *testing.T) {
 	c, seen := lifecycleStub(t, http.StatusCreated, createdShell, 0)
 
-	if _, err := c.CreateSession(context.Background(), CreateRequest{
-		Name: "agent", WorkloadType: "claude-code", MemoryMultiplier: 8,
-	}); err != nil {
-		t.Fatalf("CreateSession: %v", err)
-	}
-	want := `{"name":"agent","workloadType":"claude-code","memoryMultiplier":8}`
-	if body := (*seen)[len(*seen)-1].body; body != want {
-		t.Fatalf("body = %s, want %s", body, want)
+	// Each tier travels as the integer it is — no string, no float, no
+	// rounding — including the two above 8, whose JSON is two digits wide.
+	for _, tier := range []int{1, 2, 4, 8, 16, 32} {
+		if _, err := c.CreateSession(context.Background(), CreateRequest{
+			Name: "agent", WorkloadType: "claude-code", MemoryMultiplier: tier,
+		}); err != nil {
+			t.Fatalf("tier %d CreateSession: %v", tier, err)
+		}
+		want := fmt.Sprintf(`{"name":"agent","workloadType":"claude-code","memoryMultiplier":%d}`, tier)
+		if body := (*seen)[len(*seen)-1].body; body != want {
+			t.Fatalf("tier %d body = %s, want %s", tier, body, want)
+		}
 	}
 
 	if _, err := c.CreateSession(context.Background(), CreateRequest{
@@ -1314,13 +1319,16 @@ func TestGetSessionIssuesOneGet(t *testing.T) {
 // Restore and recover send memoryMultiplier only when it is given, and send 1
 // too, since 1 lowers a session's tier.
 func TestRestoreAndRecoverSendMemoryMultiplier(t *testing.T) {
-	four, one := 4, 1
+	four, one, sixteen, thirtyTwo := 4, 1, 16, 32
 	for _, tc := range []struct {
 		opts RestoreOptions
 		want string
 	}{
 		{opts: RestoreOptions{MemoryMultiplier: &four}, want: `{"memoryMultiplier":4}`},
 		{opts: RestoreOptions{MemoryMultiplier: &one}, want: `{"memoryMultiplier":1}`},
+		// The two tiers above 8 travel the same way on both restore paths.
+		{opts: RestoreOptions{MemoryMultiplier: &sixteen}, want: `{"memoryMultiplier":16}`},
+		{opts: RestoreOptions{MemoryMultiplier: &thirtyTwo}, want: `{"memoryMultiplier":32}`},
 		{opts: RestoreOptions{}, want: ""},
 	} {
 		c, seen := lifecycleStub(t, http.StatusOK, restoredShell, 0)
