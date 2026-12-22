@@ -41,9 +41,14 @@ const (
 
 // Error is the error type returned by Service.
 type Error struct {
-	kind errKind
-	msg  string
+	kind        errKind
+	msg         string
+	backendType string
 }
+
+// BackendType is the backend's own error type (e.g.
+// "database_not_found_exception") when the error relays one.
+func (e *Error) BackendType() string { return e.backendType }
 
 func (e *Error) Error() string {
 	switch e.kind {
@@ -141,6 +146,7 @@ type Client struct {
 	endpoint string
 	http     doer
 	auth     authenticator
+	tenanted bool
 }
 
 // AuthMode reports how this client authenticates its requests.
@@ -154,7 +160,8 @@ func (c *Client) AuthMode() AuthMode {
 // FromEnv builds a Client from OPENSEARCH_ENDPOINT, the backend base URL
 // (e.g. http://docstore-external.docstore.svc.cluster.local), and the
 // authentication settings read by authFromEnv. An unset endpoint returns
-// (nil, nil): the tools are then unavailable.
+// (nil, nil): the tools are then unavailable. OPENSEARCH_TENANCY=off is for a
+// backend without docstore's tenants (OpenSearch itself).
 func FromEnv(ctx context.Context) (*Client, error) {
 	endpoint := strings.TrimRight(os.Getenv("OPENSEARCH_ENDPOINT"), "/")
 	if endpoint == "" {
@@ -168,7 +175,11 @@ func FromEnv(ctx context.Context) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{endpoint: endpoint, http: &http.Client{}, auth: auth}, nil
+	tenanted, err := parseTenancy(os.Getenv("OPENSEARCH_TENANCY"))
+	if err != nil {
+		return nil, err
+	}
+	return &Client{endpoint: endpoint, http: &http.Client{}, auth: auth, tenanted: tenanted}, nil
 }
 
 // Search runs a simple_query_string full-text query.
@@ -286,6 +297,10 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) (int,
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 
+	path, terr := c.tenantPath(ctx, path)
+	if terr != nil {
+		return 0, nil, terr
+	}
 	req, err := http.NewRequestWithContext(ctx, method, c.endpoint+path, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, requestError("build request %s %s: %v", method, path, err)
