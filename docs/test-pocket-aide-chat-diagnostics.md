@@ -9,8 +9,8 @@
 - AC6: 모르는 필드는 버린다 (PRD: pocket_aide_chat_diagnostics_get)
 
 > **자동화 상태**: 도구 계층은 구현·검증됐다 — 아래 "자동화" 필드의 Go 단위는 실재하는 테스트
-> 이름이고 전부 통과한다(모의 상대 `httptest` 로 검증). 통합 e2e 는 **여섯 시나리오 모두 `(미작성)`**
-> 이고, 그 이유는 픽스처 핀이다: `POCKET_AIDE_SHA` 가 가리키는 판에
+> 이름이고 전부 통과한다(모의 상대 `httptest` 로 검증). 통합 e2e 는 **시나리오 5 만 닫혔고**(전용 파일 `pocket_aide_chat_diagnostics_sc5.py`) **1·2·3·4·6 은 아직 `(미작성)`**
+> 이고, 1·2·3·4 의 이유는 픽스처 핀이다: `POCKET_AIDE_SHA` 가 가리키는 판에
 > `GET /api/external/chat-diagnostics` 가 아직 없어 실물 상대가 404 만 답한다(그 경로와 앱 계측은
 > `dlddu/pocket-aide` 쪽 변경이고, 이 글을 쓰는 시점에 그 저장소의 **로컬 변경으로만** 존재한다).
 > 핀이 그 경로를 담은 판으로 올라가면 시나리오 1·2·3·4 가 통합으로 닫힌다.
@@ -76,7 +76,7 @@
 - **기대**: `isError: true` 이고 본문에 「pocket-aide unavailable」과 「APPROVAL_GATE_URL」이 있다.
   「아무 일도 없었다」로 읽히지 않는다.
 - **자동화**: Go 단위 — `TestPocketAideChatDiagnosticsGetSurfacesRefusals`(마지막 절),
-  `TestUnavailableChatDiagnosticsRefusesWithTheReason`. 통합 e2e: (미작성 — 미설정 판 없음)
+  `TestUnavailableChatDiagnosticsRefusesWithTheReason`. 통합 e2e: pocket_aide_chat_diagnostics_sc5.py
 - **검증 대상 AC**: AC5
 
 ### 시나리오 6: 어휘 밖 필드는 호출자까지 오지 않는다
