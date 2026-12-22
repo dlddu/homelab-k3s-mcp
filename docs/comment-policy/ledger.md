@@ -138,6 +138,7 @@
 
 | 판정일 | 범위 | docstring 줄 | 지문 | 판정 축 | 결과 |
 | --- | --- | ---: | --- | :-: | --- |
+| 2026-12-22 | `tests/integration/pocket_aide_chat_diagnostics_sc5.py` | 6 | `ced83d4bd79a` | — | **등록 2026-12-22**(미설정 배포의 graceful 거부 — 전용 e2e 저작과 함께 들어온 파일): 모듈 docstring — 이 파일이 무엇을 재는지(거부 사유 문자열·거절 뒤에도 서버가 살아 있는지)를 선언한다. 판정하지 않았다 — 판정 축 `—`. |
 | 2026-12-17 | `tests/integration/_roles.py` · `tests/integration/roles_sc1.py` · `tests/integration/roles_sc2.py` · `tests/integration/roles_sc3.py` · `tests/integration/roles_sc4.py` · `tests/integration/roles_sc5.py` | 19 | `f6c17e125dbc` | — | **등록 2026-12-17**(역할 신설): 공유 헬퍼와 시나리오 1~5 전용 e2e 의 모듈·케이스 docstring(검증 시나리오 선언). 판정하지 않았다 — 판정 축 `—`. |
 | 2026-12-17 | `tests/integration/_tenancy.py` · `tests/integration/docstore_tenancy_sc1.py` · `tests/integration/docstore_tenancy_sc2.py` · `tests/integration/docstore_tenancy_sc3.py` · `tests/integration/docstore_tenancy_sc4.py` · `tests/integration/docstore_tenancy_sc5.py` | 16 | `873ed51880c2` | — | **등록 2026-12-17**(docstore 테넌시 신설): 공유 헬퍼와 시나리오 1~5 전용 e2e 의 모듈·케이스 docstring(검증 시나리오 선언). 판정하지 않았다 — 판정 축 `—`. |
 | 2026-12-02 | `tests/worker_receipts/check.py` · `tests/worker_receipts/worker_calls.py` | 4 | `b7cb2a56a062` | — | 로컬 worker 영수증 회귀의 fixture 경계와 실행 조건. 미판정. |
