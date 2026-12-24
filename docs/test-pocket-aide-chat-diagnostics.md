@@ -29,9 +29,15 @@
   `scrolling: false` 가 실려 있다. `text` 이벤트는 없다(= 터치가 선택 텍스트에 닿지 않았다).
   `count`·`retention_seconds` 가 PocketAide 가 말한 값이다. 상대에게 간 요청은
   `GET /api/external/chat-diagnostics` 하나이고 질의 문자열이 없으며 `Bearer` 가 projected 토큰이다.
+  2차 계측의 값도 그대로 온다: 누른 자리의 `zone` 버킷(`below_8dp`·`chip`·`text` 등)과 새 표면
+  (`list_end_button`·`my_bubble`·`queued_bubble`·`avatar`), 그리고 상한이 밀어낸 `dropped` 와 그
+  상한 `capacity`. `tools/list` 설명에 `zone` 어휘와 「never a coordinate」·「dropped above 0」이
+  적혀 있어, 버킷이 좌표로 읽히거나 포화된 창이 완결된 창으로 읽히지 않는다.
 - **자동화**: Go 단위 — `TestPocketAideChatDiagnosticsGetReturnsTheGestureChain`,
+  `TestPocketAideChatDiagnosticsGetCarriesTheZoneAndTheBufferReport`,
   `TestChatDiagnosticsGetsWithTheServiceAccountToken`,
-  `TestChatDiagnosticsKeepsTheGestureChainReadable`. 통합 e2e: (미작성 — 픽스처 핀)
+  `TestChatDiagnosticsKeepsTheGestureChainReadable`,
+  `TestChatDiagnosticsKeepsTheZoneAndTheBufferReport`. 통합 e2e: (미작성 — 픽스처 핀)
 - **검증 대상 AC**: AC1, AC2
 
 ### 시나리오 2: 기록이 없으면 빈 목록으로 온다
@@ -77,7 +83,9 @@
 - **사전 조건**: 상대가 이벤트에 `content`·`url`·`clipboard`·`token` 을 실어 답한다(장래에 상대가
   필드를 늘린 상황, 또는 상대가 바뀐 상황).
 - **절차**: 같은 호출.
-- **기대**: 결과 이벤트에 그 네 키가 **하나도 없고**, `at`·`kind`·`surface` 셋만 남는다.
+- **기대**: 결과 이벤트에 그 네 키가 **하나도 없고**, `at`·`kind`·`surface` 셋만 남는다. 2차 계측으로
+  늘어난 `zone` 도 같은 규칙을 받는다 — 아는 필드라 전달되지만, 버킷 어휘 밖의 값은 PocketAide 가
+  저장 자체를 거부하므로 좌표가 이 경로로 올 수 없다.
 - **자동화**: Go 단위 — `TestPocketAideChatDiagnosticsGetRelaysOnlyTheKnownFields`,
   `TestChatDiagnosticsDropsFieldsItDoesNotKnow`. 통합 e2e: (미작성 — 상대가 그런 응답을 만들지 않음)
 - **검증 대상 AC**: AC6

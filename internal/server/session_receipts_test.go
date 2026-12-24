@@ -24,6 +24,9 @@ func TestWorkerReceiptRelay(t *testing.T) {
 		{"legacy write", "write", fields{"payload": "hello"}, fields{"payload": "hello"}, fields{}},
 		{"ticket only", "write", fields{"payload": "hello"}, fields{"payload": "hello"}, fields{"ticket": "opaque/α"}},
 		{"selected and page", "read", fields{"ticket": "opaque/α", "offset": 9}, fields{"ticket": "opaque/α", "offset": float64(9)}, fields{"payload": "page", "nextOffset": float64(13), "turn": done, "turns": []any{other, done}}},
+		{"keyed write", "write", fields{"payload": "hello", "turnKey": "turn-754"}, fields{"payload": "hello", "turnKey": "turn-754"}, fields{"ticket": "opaque/α", "accepted_seq": float64(7), "turn_key": "turn-754", "replayed": true}},
+		{"null key", "write", fields{"payload": "hello", "turnKey": nil}, fields{"payload": "hello"}, fields{}},
+		{"keyed read", "read", fields{"turnKey": "turn-754"}, fields{"offset": float64(0), "turnKey": "turn-754"}, fields{"payload": "", "nextOffset": float64(0), "turn": fields{"turn_key": "turn-754", "state": "done", "status": "ok", "final_answer": "확인"}}},
 		{"legacy scrollback", "read", fields{}, fields{"offset": float64(0)}, fields{"payload": "end seq=7 status=ok", "nextOffset": float64(19)}},
 		{"empty page", "read", fields{}, fields{"offset": float64(0)}, fields{"payload": "", "nextOffset": float64(0), "turns": []any{}}},
 	} {

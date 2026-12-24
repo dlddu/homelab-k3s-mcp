@@ -117,6 +117,7 @@ func TestToolsListIncludesAllTools(t *testing.T) {
 		"session_recover", "session_archive", "session_restore", "session_github_credentials_install",
 		"pocket_aide_notification_send", "pocket_aide_chat_presence_get",
 		"pocket_aide_chat_diagnostics_get", "drop_token_issue",
+		"role_get", "role_session_start",
 	}
 	if len(tools) != len(want) {
 		t.Fatalf("len(tools) = %d, want %d", len(tools), len(want))
@@ -1642,6 +1643,9 @@ func TestSessionWriteRejectsBadArguments(t *testing.T) {
 		{name: "object payload", args: map[string]any{"id": "s-1", "payload": map[string]any{}}, want: "payload must be a string"},
 		// Anything but a bool is a mistake, not an ask the turn runs without.
 		{name: "string tool approvals", args: map[string]any{"id": "s-1", "payload": "x", "toolApprovals": "true"}, want: "toolApprovals must be a boolean"},
+		{name: "turn key with a space", args: map[string]any{"id": "s-1", "payload": "x", "turnKey": "turn 754"}, want: "turnKey must be 1..128"},
+		{name: "empty turn key", args: map[string]any{"id": "s-1", "payload": "x", "turnKey": ""}, want: "turnKey must be 1..128"},
+		{name: "numeric turn key", args: map[string]any{"id": "s-1", "payload": "x", "turnKey": 754}, want: "turnKey must be 1..128"},
 		{name: "numeric tool approvals", args: map[string]any{"id": "s-1", "payload": "x", "toolApprovals": 1}, want: "toolApprovals must be a boolean"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1762,8 +1766,13 @@ func TestToolsListAdvertisesSessionCreate(t *testing.T) {
 	if typ := at(t, create, "inputSchema", "properties", "memoryMultiplier", "type"); typ != "integer" {
 		t.Fatalf("memoryMultiplier type = %v, want integer", typ)
 	}
-	if enum := at(t, create, "inputSchema", "properties", "memoryMultiplier", "enum"); !reflect.DeepEqual(enum, []any{float64(1), float64(2), float64(4), float64(8)}) {
-		t.Fatalf("memoryMultiplier enum = %v, want [1 2 4 8]", enum)
+	// The advertised tiers are the whole allowed-value contract a caller reads
+	// before sending anything, so they must be exactly the tiers the tool
+	// accepts — no more (a caller would send a value the handler refuses) and
+	// no fewer (a usable tier would stay invisible).
+	if enum := at(t, create, "inputSchema", "properties", "memoryMultiplier", "enum"); !reflect.DeepEqual(enum,
+		[]any{float64(1), float64(2), float64(4), float64(8), float64(16), float64(32)}) {
+		t.Fatalf("memoryMultiplier enum = %v, want [1 2 4 8 16 32]", enum)
 	}
 	required, _ := at(t, create, "inputSchema", "required").([]any)
 	if len(required) != 1 || required[0] != "name" {
@@ -1847,18 +1856,43 @@ func TestSessionCreatePassesMemoryMultiplierThrough(t *testing.T) {
 	}}
 	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), fake)
 
-	body := callTool(t, app, 195, "session_create", map[string]any{
-		"name": "agent", "workloadType": "claude-code", "memoryMultiplier": 4,
-	})
-	if at(t, body, "result", "isError") != false {
-		t.Fatalf("isError = %v", at(t, body, "result", "isError"))
+	// Every tier the tool advertises, so a tier added to the enum cannot reach
+	// the control plane as a different number than the caller asked for.
+	for i, tier := range []int{1, 2, 4, 8, 16, 32} {
+		body := callTool(t, app, 195+i, "session_create", map[string]any{
+			"name": "agent", "workloadType": "claude-code", "memoryMultiplier": tier,
+		})
+		if at(t, body, "result", "isError") != false {
+			t.Fatalf("tier %d: isError = %v", tier, at(t, body, "result", "isError"))
+		}
+		// The reported session carries the tier only above 1 — tier 1 is the
+		// default and stays absent, exactly as the control plane reports it.
+		got := at(t, body, "result", "structuredContent", "session", "memoryMultiplier")
+		if tier == 1 && got != nil {
+			t.Fatalf("tier 1: session.memoryMultiplier = %v, want absent", got)
+		}
+		if tier > 1 && got != float64(tier) {
+			t.Fatalf("tier %d: session.memoryMultiplier = %v", tier, got)
+		}
+		want := sessionplatform.CreateRequest{Name: "agent", WorkloadType: "claude-code", MemoryMultiplier: tier}
+		if len(fake.createCalls) != i+1 || !reflect.DeepEqual(fake.createCalls[i], want) {
+			t.Fatalf("tier %d: createCalls = %+v, want %+v at %d", tier, fake.createCalls, want, i)
+		}
 	}
-	if got := at(t, body, "result", "structuredContent", "session", "memoryMultiplier"); got != float64(4) {
-		t.Fatalf("session.memoryMultiplier = %v, want 4", got)
+
+	// Neither neighbour of the top tier is a tier, a tier spelled as a string
+	// is not one either, and none of them may reach the control plane.
+	before := len(fake.createCalls)
+	for i, bad := range []any{3, 12, 24, 64, "16", 2.5, 0, -16, true} {
+		body := callTool(t, app, 220+i, "session_create", map[string]any{
+			"name": "agent", "workloadType": "claude-code", "memoryMultiplier": bad,
+		})
+		if message, _ := at(t, body, "error", "message").(string); !strings.Contains(message, "memoryMultiplier must be one of 1, 2, 4, 8, 16, 32") {
+			t.Fatalf("memoryMultiplier %v: error message = %q", bad, message)
+		}
 	}
-	want := sessionplatform.CreateRequest{Name: "agent", WorkloadType: "claude-code", MemoryMultiplier: 4}
-	if len(fake.createCalls) != 1 || !reflect.DeepEqual(fake.createCalls[0], want) {
-		t.Fatalf("createCalls = %+v, want one %+v", fake.createCalls, want)
+	if len(fake.createCalls) != before {
+		t.Fatalf("refused creates reached the control plane: createCalls = %+v", fake.createCalls)
 	}
 }
 
@@ -1894,6 +1928,37 @@ func TestSessionCreateRejectsBadArguments(t *testing.T) {
 				t.Fatalf("createCalls = %+v, want none", fake.createCalls)
 			}
 		})
+	}
+}
+
+func TestToolsListAdvertisesSessionCreatePluginsSchema(t *testing.T) {
+	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), unavailableSessionPlatform())
+	tool := findTool(t, toolsList(t, app), "session_create")
+
+	plugins, ok := at(t, tool, "inputSchema", "properties", "plugins").(map[string]any)
+	if !ok {
+		t.Fatalf("plugins schema is not an object")
+	}
+	if plugins["type"] != "array" {
+		t.Fatalf("plugins.type = %v, want array", plugins["type"])
+	}
+	if plugins["minItems"] != float64(1) {
+		t.Fatalf("plugins.minItems = %v, want 1", plugins["minItems"])
+	}
+	items, ok := plugins["items"].(map[string]any)
+	if !ok {
+		t.Fatalf("plugins.items is not an object")
+	}
+	if items["type"] != "string" {
+		t.Fatalf("plugins.items.type = %v, want string", items["type"])
+	}
+	for _, banned := range []string{"maxItems", "uniqueItems", "pattern"} {
+		if _, ok := plugins[banned]; ok {
+			t.Fatalf("plugins.%s is advertised but the control plane owns it", banned)
+		}
+	}
+	if _, ok := items["pattern"]; ok {
+		t.Fatalf("plugins.items.pattern is advertised but the control plane owns it")
 	}
 }
 
