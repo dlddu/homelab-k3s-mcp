@@ -142,12 +142,12 @@ session-platform 제어면에 새 세션을 만드는 도구. 세션마다 전�
   `created`와 `id`로 나타나고, 상한 안에 끝난 생성만 있었으면 `pendingCreates`가 없음을 확인한다.
 
 ### AC8: 메모리 등급 옵션을 그대로 전달한다
-- **설명**: `memoryMultiplier`(선택, 1·2·4·8 중 하나인 정수)는 그 세션의 워크로드 컨테이너 메모리
+- **설명**: `memoryMultiplier`(선택, 1·2·4·8·16·32 중 하나인 정수)는 그 세션의 워크로드 컨테이너 메모리
   request/limit을 플랫폼 기본값(512Mi/1Gi)의 그 배수로 정하는 제어면 옵션이고(session-platform
   `control-plane/api/openapi.yaml`의 `CreateSessionRequest.memoryMultiplier`, PR dlddu/session-platform#247
   — 그 PR이 #226의 `doubleMemory`를 대체했다), `POST /api/v1/sessions`에 **받은 값 그대로** 실린다.
   생략하면 요청 본문에 필드가 없고(AC6의 `plugins`와 같은 omitempty 계약) 제어면의 기본 메모리가
-  적용된다 — 기존 호출자의 동작은 바뀌지 않는다. 1·2·4·8이 아닌 값(문자열·소수·다른 정수 등)은
+  적용된다 — 기존 호출자의 동작은 바뀌지 않는다. 1·2·4·8·16·32이 아닌 값(문자열·소수·다른 정수 등)은
   제어면에 보내기 **전에** 인자 오류(`-32602`)로 거부한다 — AC2와 같은 자리. 반환된 세션은 등급이
   1보다 클 때만 `memoryMultiplier`를 담는다(제어면이 등급 1을 생략하는 것과 같다). CPU는 이 옵션의
   범위가 아니다 — 제어면도 CPU는 건드리지 않는다.

@@ -77,6 +77,8 @@ EXPECTED_TOOLS = {
     "pocket_aide_chat_presence_get",
     "pocket_aide_chat_diagnostics_get",
     "drop_token_issue",
+    "role_get",
+    "role_session_start",
 }
 
 # Must match GITHUB_APP_INSTALLATION_ID in the CI "Create test GitHub App secret"
