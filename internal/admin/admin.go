@@ -1,11 +1,10 @@
-// Package admin serves the page that manages docstore tenants and who is
-// assigned to them. It authenticates nobody: it has its own listener, off
-// unless ADMIN_LISTEN_ADDR is set, and the ingress route to it must sit behind
-// the cluster's login.
+// Package admin serves the pages that manage docstore tenants, who is assigned
+// to them, and the agents' roles. It authenticates nobody: it has its own
+// listener, off unless ADMIN_LISTEN_ADDR is set, and the ingress route to it
+// must sit behind the cluster's login.
 package admin
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"errors"
@@ -51,6 +50,13 @@ var notices = map[string]string{
 	"share-saved":      "DB 공유를 저장했습니다.",
 	"share-removed":    "DB 공유를 해제했습니다.",
 	"tenant-removed":   "테넌트 등록을 지웠습니다. 데이터는 남아 있습니다.",
+
+	"role-saved":        "역할을 저장했습니다.",
+	"role-removed":      "역할을 지웠습니다.",
+	"version-saved":     "새 버전을 저장했습니다. 새로 시작하는 세션부터 적용됩니다.",
+	"version-current":   "현재 버전을 바꿨습니다. 새로 시작하는 세션부터 적용됩니다.",
+	"work-type-saved":   "작업 종류를 저장했습니다.",
+	"work-type-removed": "작업 종류를 지웠습니다.",
 }
 
 //go:embed page.html
@@ -61,43 +67,56 @@ type assignForm struct {
 	Names []string
 }
 
-var page = template.Must(template.New("page").Funcs(template.FuncMap{
-	"assignForm": func(row tenancy.Assignment, names []string) assignForm { return assignForm{row, names} },
-	"when": func(t time.Time) string {
-		return t.In(time.FixedZone("KST", 9*60*60)).Format("2006-01-02 15:04 KST")
-	},
-}).Parse(pageSource))
+//go:embed layout.html
+var layoutSource string
+
+var page = parsePage("page", pageSource)
+
+func parsePage(name, source string) *template.Template {
+	t := template.New(name).Funcs(template.FuncMap{
+		"assignForm": func(row tenancy.Assignment, names []string) assignForm { return assignForm{row, names} },
+		"when": func(t time.Time) string {
+			return t.In(time.FixedZone("KST", 9*60*60)).Format("2006-01-02 15:04 KST")
+		},
+	})
+	return template.Must(template.Must(t.Parse(source)).Parse(layoutSource))
+}
 
 type handler struct {
 	registry Registry
 	usage    Usage
+	roles    Roles
 }
 
 // Handler serves the admin page and its form posts.
-func Handler(registry Registry, usage Usage) http.Handler {
-	h := &handler{registry: registry, usage: usage}
+func Handler(registry Registry, usage Usage, roles Roles) http.Handler {
+	h := &handler{registry: registry, usage: usage, roles: roles}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.show)
-	mux.Handle("POST /identities", h.change("identity-saved", func(ctx context.Context, f url.Values) error {
+	change := func(path, done string, apply func(ctx context.Context, f url.Values, by string) error) {
+		mux.Handle("POST "+path, h.change(formPage{path: "/", limit: maxForm, render: h.render}, done, apply))
+	}
+	change("/identities", "identity-saved", func(ctx context.Context, f url.Values, _ string) error {
 		return h.registry.Assign(ctx, f.Get("identity"), f.Get("tenant"), f.Get("note"))
-	}))
-	mux.Handle("POST /identities/delete", h.change("identity-removed", func(ctx context.Context, f url.Values) error {
+	})
+	change("/identities/delete", "identity-removed", func(ctx context.Context, f url.Values, _ string) error {
 		return h.registry.Forget(ctx, f.Get("identity"))
-	}))
-	mux.Handle("POST /tenants", h.change("tenant-saved", func(ctx context.Context, f url.Values) error {
+	})
+	change("/tenants", "tenant-saved", func(ctx context.Context, f url.Values, _ string) error {
 		return h.registry.AddTenant(ctx, f.Get("name"), f.Get("note"))
-	}))
-	mux.Handle("POST /tenants/delete", h.change("tenant-removed", func(ctx context.Context, f url.Values) error {
+	})
+	change("/tenants/delete", "tenant-removed", func(ctx context.Context, f url.Values, _ string) error {
 		return h.registry.RemoveTenant(ctx, f.Get("name"))
-	}))
-	mux.Handle("POST /shares", h.change("share-saved", func(ctx context.Context, f url.Values) error {
+	})
+	change("/shares", "share-saved", func(ctx context.Context, f url.Values, _ string) error {
 		return h.registry.SetShare(ctx, tenancy.Share{
 			Owner: f.Get("owner"), Database: f.Get("database"), Tenant: f.Get("tenant"), Access: tenancy.Access(f.Get("access")),
 		})
-	}))
-	mux.Handle("POST /shares/delete", h.change("share-removed", func(ctx context.Context, f url.Values) error {
+	})
+	change("/shares/delete", "share-removed", func(ctx context.Context, f url.Values, _ string) error {
 		return h.registry.RemoveShare(ctx, f.Get("owner"), f.Get("database"), f.Get("tenant"))
-	}))
+	})
+	h.roleRoutes(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := w.Header()
 		header.Set("Content-Security-Policy", contentPolicy)
@@ -226,45 +245,47 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request, status int, not
 		problem = "docstore에서 목록을 읽지 못했습니다: " + err.Error()
 	}
 	v.Notice, v.Problem = notice, problem
-	var body bytes.Buffer
-	if err := page.Execute(&body, v); err != nil {
-		slog.Error("admin page template failed", "error", err)
-		http.Error(w, "page error", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(status)
-	_, _ = w.Write(body.Bytes())
+	writePage(w, page, status, v)
 }
 
 func (h *handler) show(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, http.StatusOK, notices[r.URL.Query().Get("done")], "")
 }
 
-func (h *handler) change(done string, apply func(context.Context, url.Values) error) http.Handler {
+// formPage is the page a form belongs to: where a saved change returns to and
+// what shows a refused one.
+type formPage struct {
+	path   string
+	limit  int64
+	render func(w http.ResponseWriter, r *http.Request, status int, notice, problem string)
+}
+
+func (h *handler) change(form formPage, done string, apply func(ctx context.Context, f url.Values, by string) error) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !sameOrigin(r) {
 			http.Error(w, "cross-origin request refused", http.StatusForbidden)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxForm)
+		r.Body = http.MaxBytesReader(w, r.Body, form.limit)
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "unreadable form", http.StatusBadRequest)
 			return
 		}
-		err := apply(r.Context(), r.PostForm)
+		by := r.Header.Get("Remote-User")
+		err := apply(r.Context(), r.PostForm, by)
 		var refused tenancy.Invalid
 		switch {
 		case errors.As(err, &refused):
-			h.render(w, r, http.StatusUnprocessableEntity, "", refused.Error())
+			form.render(w, r, http.StatusUnprocessableEntity, "", refused.Error())
 		case err != nil:
-			slog.Error("tenancy change failed", "path", r.URL.Path, "error", err)
-			h.render(w, r, http.StatusBadGateway, "", "저장하지 못했습니다: "+err.Error())
+			slog.Error("admin change failed", "path", r.URL.Path, "error", err)
+			form.render(w, r, http.StatusBadGateway, "", "저장하지 못했습니다: "+err.Error())
 		default:
-			slog.Info("tenancy changed", "path", r.URL.Path, "by", r.Header.Get("Remote-User"),
+			slog.Info("admin change saved", "path", r.URL.Path, "by", by,
+				"role", r.PostForm.Get("role"), "base", r.PostForm.Get("base"), "version", r.PostForm.Get("version"),
 				"identity", r.PostForm.Get("identity"), "tenant", r.PostForm.Get("tenant"), "name", r.PostForm.Get("name"),
 				"owner", r.PostForm.Get("owner"), "database", r.PostForm.Get("database"), "access", r.PostForm.Get("access"))
-			http.Redirect(w, r, "/?done="+done, http.StatusSeeOther)
+			http.Redirect(w, r, form.path+"?done="+done, http.StatusSeeOther)
 		}
 	})
 }

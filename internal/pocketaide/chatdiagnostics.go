@@ -28,6 +28,7 @@ type ChatDiagnosticEvent struct {
 	Travel       string `json:"travel,omitempty"`
 	Duration     string `json:"duration,omitempty"`
 	Reason       string `json:"reason,omitempty"`
+	Zone         string `json:"zone,omitempty"`
 
 	Streaming *bool `json:"streaming,omitempty"`
 	Scrolling *bool `json:"scrolling,omitempty"`
@@ -40,9 +41,16 @@ type ChatDiagnosticEvent struct {
 // gestures. Count is PocketAide's own count of what it returned, and
 // RetentionSeconds is how long it keeps them — both come from PocketAide so
 // this server neither decides nor caches them.
+//
+// Dropped and Capacity are PocketAide's report of its own buffer: how many
+// events its per-user cap pushed out before anybody read them, and what that
+// cap is. Without them a window that overflowed reads as a complete one, and a
+// reader draws the chain from events whose beginning is missing.
 type ChatDiagnostics struct {
 	Events           []ChatDiagnosticEvent `json:"events"`
 	Count            int                   `json:"count"`
+	Dropped          int                   `json:"dropped"`
+	Capacity         int                   `json:"capacity"`
 	RetentionSeconds int                   `json:"retention_seconds"`
 }
 

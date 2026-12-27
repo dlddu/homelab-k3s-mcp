@@ -261,6 +261,20 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).dbExec,
 	},
+	"role_get": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "reads roles from docstore; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).roleGet,
+	},
+	"role_session_start": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "creates a session through the session platform API and records its role in docstore; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).roleSessionStart,
+	},
 	"session_create": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,

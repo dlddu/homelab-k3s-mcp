@@ -115,6 +115,16 @@ others read-only or read-write, under the same name.
 `OPENSEARCH_TENANCY=off` turns all of this off for a backend without tenants
 (OpenSearch). See [`docs/prd-docstore-tenancy.md`](docs/prd-docstore-tenancy.md).
 
+### Roles (`role_get`, `role_session_start`)
+
+A role is what an agent session is told, kept in versions in a docstore database.
+The admin page's `/roles` is the only place that changes one. `role_session_start`
+takes a kind of work, finds the role that does it and binds a new session to that
+role's current version before the first prompt; inside the session `role_get`
+returns that version and nothing else. Both tools answer the owner (OAuth) or a
+platform session, told apart by the header its sidecar sets. See
+[`docs/prd-roles.md`](docs/prd-roles.md).
+
 ### GitHub Actions OIDC (`MCP_GITHUB_OIDC_*`)
 
 A workflow asks GitHub for a short-lived OIDC token and presents it as the
