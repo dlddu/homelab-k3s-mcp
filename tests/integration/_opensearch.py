@@ -21,6 +21,9 @@ import uuid
 # tests/k8s/kind/http-trace.yaml 의 TRACE_ROUTES 이름. docstore 로 가는 요청이 기록되는 곳이다.
 TRACE_UPSTREAM = "docstore"
 
+# 주 배포의 신원(anonymous)은 _tenancy.py 가 이 테넌트에 배정한다.
+TENANT_PREFIX = "/_tenant/default"
+
 # 따뜻한 픽스처에 대한 재실행도 묵은 문서를 보지 않는다.
 RUN_ID = uuid.uuid4().hex[:8]
 SEARCH_DEADLINE_SECONDS = 60.0
@@ -85,6 +88,7 @@ def assert_unsigned_docstore_access(records, *, method, path):
     그래서 프록시 기록에서 그 요청을 찾아, ``Authorization`` 헤더도 세션 토큰도 없었음을
     본다. 반환값은 매칭된 기록(호출자가 더 단정할 수 있게).
     """
+    path = TENANT_PREFIX + path
     matches = [
         r for r in records
         if r["upstream"] == TRACE_UPSTREAM and r["method"] == method and r["path"] == path

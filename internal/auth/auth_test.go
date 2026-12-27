@@ -16,6 +16,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/dlddu/homelab-k3s-mcp/internal/eventlog"
+	"github.com/dlddu/homelab-k3s-mcp/internal/tenancy"
 )
 
 // The request-path tests exercise only local logic (header parsing,
@@ -483,21 +484,27 @@ func TestRequireBearerHandsDownAPrincipalWithoutTheCredential(t *testing.T) {
 
 	cases := []struct {
 		name, credential, want string
+		identity               tenancy.Identity
 	}{
-		{"second api key", "second-key", "api_key:2"},
-		{"first api key", "first-key", "api_key:1"},
-		{"jwt", signed, "jwt:" + subject},
+		{"second api key", "second-key", "api_key:2", tenancy.APIKey("second-key", "2")},
+		{"first api key", "first-key", "api_key:1", tenancy.APIKey("first-key", "1")},
+		{"jwt", signed, "jwt:" + subject, tenancy.JWT(subject)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var got eventlog.Principal
+			var identity tenancy.Identity
 			next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 				got = eventlog.PrincipalFrom(r.Context())
+				identity = tenancy.IdentityFrom(r.Context())
 			})
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
 			req.Header.Set("Authorization", "Bearer "+tc.credential)
 			cfg.RequireBearer(next).ServeHTTP(rec, req)
+			if identity != tc.identity {
+				t.Fatalf("tenancy identity = %+v, want %+v", identity, tc.identity)
+			}
 			if got.String() != tc.want {
 				t.Fatalf("principal = %q, want %q (status %d)", got, tc.want, rec.Code)
 			}

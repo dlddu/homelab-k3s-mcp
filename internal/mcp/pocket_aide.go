@@ -96,6 +96,7 @@ func (h *Handler) pocketAideChatDiagnosticsGet(ctx context.Context, raw json.Raw
 			"travel":        e.Travel,
 			"duration":      e.Duration,
 			"reason":        e.Reason,
+			"zone":          e.Zone,
 			"target":        e.Target,
 		} {
 			if value != "" {
@@ -116,6 +117,8 @@ func (h *Handler) pocketAideChatDiagnosticsGet(ctx context.Context, raw json.Raw
 	return successResult(map[string]any{
 		"events":            events,
 		"count":             res.Count,
+		"dropped":           res.Dropped,
+		"capacity":          res.Capacity,
 		"retention_seconds": res.RetentionSeconds,
 	}), nil
 }

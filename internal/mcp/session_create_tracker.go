@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"maps"
 	"sync"
 	"time"
 
@@ -31,6 +32,7 @@ type trackedCreate struct {
 	startedAt    time.Time
 	finishedAt   time.Time
 	id           string
+	detail       map[string]any
 	err          string
 }
 
@@ -50,7 +52,7 @@ func (t *createTracker) add(name, workloadType string, startedAt time.Time) *tra
 	return entry
 }
 
-func (t *createTracker) finish(entry *trackedCreate, created *sessionplatform.Session, err error) {
+func (t *createTracker) finish(entry *trackedCreate, created *sessionplatform.Session, detail map[string]any, err error) {
 	if t == nil || entry == nil {
 		return
 	}
@@ -62,6 +64,7 @@ func (t *createTracker) finish(entry *trackedCreate, created *sessionplatform.Se
 		return
 	}
 	entry.id = created.ID
+	entry.detail = detail
 }
 
 // report prunes expired entries and returns the rest, oldest first.
@@ -95,6 +98,7 @@ func (t *createTracker) report() []any {
 			item["error"] = e.err
 			item["finishedAt"] = e.finishedAt.UTC().Format(time.RFC3339)
 		default:
+			maps.Copy(item, e.detail)
 			item["state"] = "created"
 			item["id"] = e.id
 			item["finishedAt"] = e.finishedAt.UTC().Format(time.RFC3339)
