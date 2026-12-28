@@ -174,6 +174,48 @@ func TestPocketAideChatDiagnosticsGetRelaysOnlyTheKnownFields(t *testing.T) {
 	}
 }
 
+// The zone of the press and PocketAide's report of its own buffer reach the
+// caller: a press the floating list-end button took where the copy chip is,
+// and a window whose beginning the cap pushed out, are both things a reader
+// has to be told rather than infer from a chain that looks complete.
+func TestPocketAideChatDiagnosticsGetCarriesTheZoneAndTheBufferReport(t *testing.T) {
+	app, _ := diagnosticsUpstream(t, http.StatusOK, `{"events":[
+      {"at":1800000000000,"kind":"pointer_down","surface":"list","zone":"below_8dp","bubble_height":"gt_2vp"},
+      {"at":1800000000002,"kind":"pointer_down","surface":"list_end_button","zone":"chip"},
+      {"at":1800000000004,"kind":"pointer_down","surface":"link","zone":"text","target":"9f2c41ab"}
+    ],"count":3,"dropped":37,"capacity":1000,"retention_seconds":7200}`)
+
+	body := callTool(t, app, 450, "pocket_aide_chat_diagnostics_get", map[string]any{})
+	if at(t, body, "result", "structuredContent", "dropped") != float64(37) ||
+		at(t, body, "result", "structuredContent", "capacity") != float64(1000) {
+		t.Fatalf("buffer report = %v, want dropped 37 of a 1000 cap", at(t, body, "result", "structuredContent"))
+	}
+	events, _ := at(t, body, "result", "structuredContent", "events").([]any)
+	if len(events) != 3 {
+		t.Fatalf("events = %v, want 3", events)
+	}
+	for i, want := range []struct{ surface, zone string }{
+		{"list", "below_8dp"},
+		{"list_end_button", "chip"},
+		{"link", "text"},
+	} {
+		event, _ := events[i].(map[string]any)
+		if event["surface"] != want.surface || event["zone"] != want.zone {
+			t.Fatalf("event %d = %v, want %s/%s", i, event, want.surface, want.zone)
+		}
+	}
+
+	// The vocabulary is listed where a caller reads it, so a zone bucket is not
+	// mistaken for a coordinate and a saturated window is not read as complete.
+	tool := findTool(t, toolsList(t, pocketAideApp(nil)), "pocket_aide_chat_diagnostics_get")
+	description, _ := tool["description"].(string)
+	for _, word := range []string{"below_8dp", "list_end_button", "never a coordinate", "dropped above 0"} {
+		if !strings.Contains(description, word) {
+			t.Fatalf("description does not mention %q: %q", word, description)
+		}
+	}
+}
+
 // PocketAide's refusals arrive distinguished: an unregistered caller (401), a
 // PocketAide too old to have the route (404), any other API error, and a
 // server without PocketAide configured each say so rather than coming back as

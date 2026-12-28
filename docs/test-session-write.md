@@ -24,12 +24,17 @@
 - **실행 단계**: shell 세션에 명령을 write → `session_read`로 출력 확인. claude-code
   세션에 프롬프트를 write → 반환 시각 측정 후 read로 응답 누적 확인
 - **기대 결과**: shell은 명령 출력이 누적 출력에 나타난다. claude-code write는 실행 완료를
-  기다리지 않고 즉시 반환하며, 이후 read에서 응답 텍스트가 누적된다.
+  기다리지 않고 즉시 반환하며, 이후 read에서 응답 텍스트가 누적된다. `turnKey`를 주면 그대로
+  제어면에 실리고, 키를 받은 write는 `turn_key`를 되돌려 준다. 형식(1~128자의 영문자·숫자·`_`·`-`)
+  에 맞지 않는 키 — 공백이 든 키·빈 문자열·숫자 — 는 제어면에 가지 않고 `-32602`로 거절된다.
 - **검증 AC**: AC1
 - **자동화**: Go 단위 `internal/sessionplatform/sessionplatform_test.go`
   (`TestWriteThenReadRecoversOutput` — 페이로드가 바이트 그대로 전달되고, 그 산출물은 write
   응답이 아니라 **뒤이은 read**로만 관측된다. 출력을 담을 필드가 `WriteResult`에 아예 없는
-  것이 "완료를 기다리지 않는다"의 구조적 표현이다) + 통합
+  것이 "완료를 기다리지 않는다"의 구조적 표현이다) + `internal/server/mcp_test.go`
+  (`TestSessionWriteRejectsBadArguments` — 형식에 맞지 않는 키는 제어면 요청 0건으로 `-32602`다) +
+  `internal/server/session_receipts_test.go`
+  (`TestWorkerReceiptRelay` — 키를 실은 write는 `turn_key`를 되돌려 준다) + 통합
   `tests/integration/session_write_sc1.py` — 실 워크로드가 명령을 실제로 실행하는지는 여기서만
   관측된다
 
