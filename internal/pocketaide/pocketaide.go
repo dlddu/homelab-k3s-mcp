@@ -73,6 +73,7 @@ type Service interface {
 	RequestCommitStatus(ctx context.Context, in CommitStatusRequest) (*CommitStatusTicket, error)
 	ChatPresence(ctx context.Context) (*ChatPresence, error)
 	ChatDiagnostics(ctx context.Context) (*ChatDiagnostics, error)
+	TaskPinDiagnostics(ctx context.Context, page TaskPinDiagnosticsPage) (*TaskPinDiagnostics, error)
 }
 
 // Unavailable is a Service that fails every call with the same reason.

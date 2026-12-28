@@ -219,6 +219,13 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).pocketAideChatDiagnosticsGet,
 	},
+	"pocket_aide_task_pin_diagnostics_get": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "reads the history of the owner's PocketAide task pins; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).pocketAideTaskPinDiagnosticsGet,
+	},
 	"drop_token_issue": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
