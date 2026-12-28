@@ -1,0 +1,456 @@
+# 작업 고정 진단 e2e(pocket_aide_task_pin_diagnostics_sc*.py)의 격리 상대와 그 상대를 읽는 배포 셋.
+#
+# pocket-aide-fixture.yaml 의 PocketAide 를 쓰지 않는 이유: 그 판(POCKET_AIDE_SHA)에는 이 경로가 없고,
+# 핀을 옮기면 승인 게이트 e2e 전부가 다른 상대를 만난다. 이미지 pocket-aide:ci-task-pins 는
+# tests/integration/_task_pins.py 가 핀한 커밋에서 빌드한 실물 서버이고, 이 파일을 적용하는 것도 그
+# 헬퍼다. IdP 는 pocket-aide-dex.yaml 을 함께 쓴다.
+#
+# 배포 셋은 이미지와 설정이 같고 ServiceAccount 만 다르다 — 누구의 이력을 받는지는 그것이 정한다.
+# alice·bob 은 _task_pins.py 가 서로 다른 사용자로 등록하고 unregistered 는 등록하지 않는다.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pocket-aide-task-pins
+  labels:
+    app.kubernetes.io/part-of: homelab-k3s-mcp-tests
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pocket-aide
+  namespace: pocket-aide-task-pins
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: pocket-aide-task-pins:auth-delegator
+  labels:
+    app.kubernetes.io/part-of: homelab-k3s-mcp-tests
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: pocket-aide
+    namespace: pocket-aide-task-pins
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pocket-aide
+  namespace: pocket-aide-task-pins
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 100Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pocket-aide
+  namespace: pocket-aide-task-pins
+  labels:
+    app: pocket-aide
+    app.kubernetes.io/part-of: homelab-k3s-mcp-tests
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: pocket-aide
+  template:
+    metadata:
+      labels:
+        app: pocket-aide
+    spec:
+      serviceAccountName: pocket-aide
+      terminationGracePeriodSeconds: 5
+      nodeSelector:
+        kubernetes.io/arch: arm64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pocket-aide
+          image: pocket-aide:ci-task-pins
+          imagePullPolicy: IfNotPresent
+          command: ["/usr/local/bin/pocket-aide"]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            - name: DATABASE_PATH
+              value: /data/pocket-aide.db
+            - name: OIDC_ISSUER
+              value: http://dex.dex-pocket-aide.svc.cluster.local:5556
+            - name: OIDC_AUDIENCE
+              value: pocket-aide-e2e
+            - name: OIDC_CLIENT_ID
+              value: pocket-aide-e2e
+            - name: OIDC_REDIRECT_URI
+              value: http://127.0.0.1/e2e-callback
+            - name: K8S_CALLER_AUTH
+              value: "true"
+            - name: K8S_TOKEN_AUDIENCE
+              value: pocket-aide
+            - name: K8S_TOKEN_ISSUER
+              value: https://kubernetes.default.svc.cluster.local
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+        # PocketAide 이미지에는 셸도 sqlite 도 없다. 디스크에 남은 행을 세고 저장된 행 하나를 깨뜨릴
+        # 때 _task_pins.py 가 여기로 exec 한다.
+        - name: sqlite
+          image: python:3.12-slim
+          imagePullPolicy: IfNotPresent
+          command: ["sleep", "infinity"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: pocket-aide
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pocket-aide
+  namespace: pocket-aide-task-pins
+spec:
+  type: ClusterIP
+  selector:
+    app: pocket-aide
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mcp-alice
+  namespace: pocket-aide-task-pins
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-alice
+  namespace: pocket-aide-task-pins
+  labels:
+    app: mcp-alice
+    app.kubernetes.io/part-of: homelab-k3s-mcp-tests
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mcp-alice
+  template:
+    metadata:
+      labels:
+        app: mcp-alice
+    spec:
+      serviceAccountName: mcp-alice
+      nodeSelector:
+        kubernetes.io/arch: arm64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: homelab-k3s-mcp:ci
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: LISTEN_ADDR
+              value: 0.0.0.0:3000
+            - name: MCP_API_KEYS
+              value: ci-e2e-key
+            - name: MCP_K8S_DISABLED
+              value: "1"
+            - name: APPROVAL_GATE_URL
+              value: http://pocket-aide.pocket-aide-task-pins.svc.cluster.local:8080
+          volumeMounts:
+            - name: pocket-aide-token
+              mountPath: /var/run/secrets/pocket-aide
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: pocket-aide-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: pocket-aide
+                  expirationSeconds: 3600
+                  path: token
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-alice
+  namespace: pocket-aide-task-pins
+spec:
+  type: ClusterIP
+  selector:
+    app: mcp-alice
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mcp-bob
+  namespace: pocket-aide-task-pins
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-bob
+  namespace: pocket-aide-task-pins
+  labels:
+    app: mcp-bob
+    app.kubernetes.io/part-of: homelab-k3s-mcp-tests
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mcp-bob
+  template:
+    metadata:
+      labels:
+        app: mcp-bob
+    spec:
+      serviceAccountName: mcp-bob
+      nodeSelector:
+        kubernetes.io/arch: arm64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: homelab-k3s-mcp:ci
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: LISTEN_ADDR
+              value: 0.0.0.0:3000
+            - name: MCP_API_KEYS
+              value: ci-e2e-key
+            - name: MCP_K8S_DISABLED
+              value: "1"
+            - name: APPROVAL_GATE_URL
+              value: http://pocket-aide.pocket-aide-task-pins.svc.cluster.local:8080
+          volumeMounts:
+            - name: pocket-aide-token
+              mountPath: /var/run/secrets/pocket-aide
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: pocket-aide-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: pocket-aide
+                  expirationSeconds: 3600
+                  path: token
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-bob
+  namespace: pocket-aide-task-pins
+spec:
+  type: ClusterIP
+  selector:
+    app: mcp-bob
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mcp-unregistered
+  namespace: pocket-aide-task-pins
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-unregistered
+  namespace: pocket-aide-task-pins
+  labels:
+    app: mcp-unregistered
+    app.kubernetes.io/part-of: homelab-k3s-mcp-tests
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mcp-unregistered
+  template:
+    metadata:
+      labels:
+        app: mcp-unregistered
+    spec:
+      serviceAccountName: mcp-unregistered
+      nodeSelector:
+        kubernetes.io/arch: arm64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: homelab-k3s-mcp:ci
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: LISTEN_ADDR
+              value: 0.0.0.0:3000
+            - name: MCP_API_KEYS
+              value: ci-e2e-key
+            - name: MCP_K8S_DISABLED
+              value: "1"
+            - name: APPROVAL_GATE_URL
+              value: http://pocket-aide.pocket-aide-task-pins.svc.cluster.local:8080
+          volumeMounts:
+            - name: pocket-aide-token
+              mountPath: /var/run/secrets/pocket-aide
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: pocket-aide-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: pocket-aide
+                  expirationSeconds: 3600
+                  path: token
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-unregistered
+  namespace: pocket-aide-task-pins
+spec:
+  type: ClusterIP
+  selector:
+    app: mcp-unregistered
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
