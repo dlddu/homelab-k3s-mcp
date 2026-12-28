@@ -29,6 +29,13 @@ type fakePocketAide struct {
 	presenceCalls int
 	diagnostics   *pocketaide.ChatDiagnostics
 	diagCalls     int
+	pins          *pocketaide.TaskPinDiagnostics
+	pinPages      []pocketaide.TaskPinDiagnosticsPage
+}
+
+func (f *fakePocketAide) TaskPinDiagnostics(_ context.Context, page pocketaide.TaskPinDiagnosticsPage) (*pocketaide.TaskPinDiagnostics, error) {
+	f.pinPages = append(f.pinPages, page)
+	return f.pins, f.err
 }
 
 func (f *fakePocketAide) ChatPresence(context.Context) (*pocketaide.ChatPresence, error) {

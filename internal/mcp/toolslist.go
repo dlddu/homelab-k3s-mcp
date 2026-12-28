@@ -1429,6 +1429,34 @@ const toolsListJSON = `{
       }
     },
     {
+      "name": "pocket_aide_task_pin_diagnostics_get",
+      "description": "Read what happened to the task pins on PocketAide's chat tab (dlddu/pocket-aide) over the last 30 days, for the person who registered this server as a caller. It exists to chase one reported fault — pins that disappear though nobody took them off — by showing whether the tap, the write, the read or the drawn list is where they stopped agreeing. Start with findings, which are always drawn from the whole history: level suspected_loss is pins gone or unmarked without an unpin (overwrite_dropped_pins, stored_pins_missing, stored_shown_mismatch, stored_drawn_mismatch, write_failed, write_not_kept, read_failed), difference is something to know that is not a loss by itself (session_switch_difference — pins are kept per manager session, and carried names tasks still listed that lost their mark; session_evicted; history_gap — events are missing, so nothing is concluded across it), and explained is an ordinary reason a pin is not on screen (unpinned_by_user, hidden_by_filter, absent_from_list). Each finding points at an event by install and seq, and names vm and other_vm when two view models were involved. events are oldest first within a page, newest page first: kind (view_model_created, view_model_cleared, screen_entered, store_read, session_changed, pin_toggled, store_write, list_refreshed, list_drawn, list_unavailable), at (unix milliseconds on the phone), install + seq (the order one phone wrote them in), process and vm (which app process and view model), source (the call site), and lists such as before, after, stored, shown, hidden, absent, carried — a list that is missing was not looked at, an empty one means none. Task and session ids are the first 12 hex digits of their SHA-256, so find a known task with: printf %s <task-id> | sha256sum | cut -c1-12. There is no title, message or credential in it. Pass next_before back as before for the page further back; null means the oldest page. The subject is fixed by the caller registration — no other person's history can be asked for. An empty history means nothing was recorded (an app version without this, or nothing delivered yet), not that no pin was lost. This tool only reads: it restores no pin, creates no approval request and sends no notification. Uses the same PocketAide address and service account token as the approval gate (APPROVAL_GATE_URL).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "How many events to return. Defaults to 200. Findings are not affected."
+          },
+          "before": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "next_before from an earlier page, for the events before it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Get PocketAide Task Pin Diagnostics",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "drop_token_issue",
       "description": "Issue a short-lived API token for drop (dlddu/drop), the homelab file share that keeps files up to 30 days and hands them out by id + password. This tool ONLY issues the token: it never sends or receives file contents, and it has no file or content parameter. Do the actual upload and download yourself with curl in a shell, using the command templates returned in usage (export DROP_TOKEN once from usage.setup, then run the commands), and always save downloads to disk with -o — file bytes passing through tool arguments or results would be dumped into the conversation context and burn it, so they must move only through curl. Returns token, expires_at (call again once it passes), max_days (the longest retention a drop made with this token may ask for), base_url (where to send the curl requests), created_by and usage. Each call creates a new token on drop. Requires DROP_URL on the server.",
       "inputSchema": {

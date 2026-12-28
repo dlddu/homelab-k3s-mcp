@@ -76,6 +76,7 @@ EXPECTED_TOOLS = {
     "pocket_aide_notification_send",
     "pocket_aide_chat_presence_get",
     "pocket_aide_chat_diagnostics_get",
+    "pocket_aide_task_pin_diagnostics_get",
     "drop_token_issue",
     "role_get",
     "role_session_start",

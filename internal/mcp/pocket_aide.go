@@ -122,3 +122,45 @@ func (h *Handler) pocketAideChatDiagnosticsGet(ctx context.Context, raw json.Raw
 		"retention_seconds": res.RetentionSeconds,
 	}), nil
 }
+
+func (h *Handler) pocketAideTaskPinDiagnosticsGet(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	obj, ok := decodeObject(raw)
+	if !ok {
+		return nil, errf(-32602, "arguments must be an object")
+	}
+	var page pocketaide.TaskPinDiagnosticsPage
+	for key, value := range obj {
+		n, isInt := intValue(value)
+		switch key {
+		case "limit":
+			if !isInt || n < 1 || n > 500 {
+				return nil, errf(-32602, "limit must be an integer from 1 to 500")
+			}
+			page.Limit = n
+		case "before":
+			if !isInt || n < 1 {
+				return nil, errf(-32602, "before must be the next_before of an earlier page")
+			}
+			page.Before = n
+		default:
+			// Refused rather than ignored: whoever names a user or a device
+			// would read the owner's history as an answer about somebody else.
+			return nil, errf(-32602, "pocket_aide_task_pin_diagnostics_get takes only limit and before, not %s", key)
+		}
+	}
+
+	res, err := h.pocketAide.TaskPinDiagnostics(ctx, page)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	return successResult(map[string]any{
+		"events":            res.Events,
+		"count":             res.Count,
+		"total":             res.Total,
+		"next_before":       res.NextBefore,
+		"findings":          res.Findings,
+		"finding_counts":    res.FindingCounts,
+		"capacity":          res.Capacity,
+		"retention_seconds": res.RetentionSeconds,
+	}), nil
+}
