@@ -280,8 +280,8 @@ func (c *Client) revokeToken(ctx context.Context, token string) error {
 	return nil
 }
 
-// mintInstallationToken is the raw exchange behind the token tool; AC5's guard
-// runs before it, in effectivePermissions.
+// mintInstallationToken is the raw exchange behind the token tool; the permission
+// guard runs before it, in effectivePermissions.
 func (c *Client) mintInstallationToken(ctx context.Context, jwtToken string, body map[string]any) (*InstallationToken, error) {
 	url := fmt.Sprintf("%s/app/installations/%d/access_tokens", c.apiBase, c.installationID)
 

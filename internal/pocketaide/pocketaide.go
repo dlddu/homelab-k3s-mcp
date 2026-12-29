@@ -100,7 +100,7 @@ type Client struct {
 	http      *http.Client
 }
 
-// New builds a Client. tokenFile is read on every call because the kubelet rotates the projected token in place.
+// New builds a Client; tokenFile is read on every call because the kubelet rotates the projected token in place.
 func New(baseURL, tokenFile string, httpClient *http.Client) *Client {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: requestTimeout}

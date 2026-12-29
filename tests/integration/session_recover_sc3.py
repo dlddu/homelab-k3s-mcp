@@ -1,5 +1,4 @@
-"""Deployed-server e2e for session-recover/AC3 (도구 표기).
-
+"""
 검증 시나리오: test-session-recover.md#시나리오 3
 실행 대상: primary
 병렬 레인: session

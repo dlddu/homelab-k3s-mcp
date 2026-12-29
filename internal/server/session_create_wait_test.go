@@ -14,8 +14,6 @@ import (
 	"github.com/dlddu/homelab-k3s-mcp/internal/sessionplatform"
 )
 
-// AC7: a create the control plane has not finished within the wait is answered
-// as pending, not as an error, and names the session to look for.
 func TestSessionCreateAnswersPendingWhenControlPlaneIsSlow(t *testing.T) {
 	release := make(chan struct{})
 	fake := &fakeSessionPlatform{createResponse: func(req sessionplatform.CreateRequest) (*sessionplatform.Session, error) {
@@ -45,7 +43,6 @@ func TestSessionCreateAnswersPendingWhenControlPlaneIsSlow(t *testing.T) {
 	}
 }
 
-// AC7: a create that finishes within the wait is answered exactly as before.
 func TestSessionCreateWithinTheWaitReturnsTheSession(t *testing.T) {
 	fake := &fakeSessionPlatform{}
 	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), fake,
@@ -60,7 +57,7 @@ func TestSessionCreateWithinTheWaitReturnsTheSession(t *testing.T) {
 	}
 }
 
-// AC7: once the tool has answered pending, the control-plane request it started
+// once the tool has answered pending, the control-plane request it started
 // stays open until the control plane answers — the caller leaving must not
 // cancel it, or the control plane reclaims the half-made pod.
 func TestSessionCreateKeepsTheControlPlaneRequestAfterAnswering(t *testing.T) {
