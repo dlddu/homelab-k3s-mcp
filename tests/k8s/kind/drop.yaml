@@ -116,3 +116,99 @@ spec:
       port: 80
       targetPort: 8080
       protocol: TCP
+---
+# drop_token_issue 시나리오 4 의 502 를 내는 두 번째 drop.
+#
+# 앞의 drop 과 같은 이미지·같은 SA_ALLOW 이지만 system:auth-delegator 바인딩이 없다 —
+# 그래서 drop 이 apiserver 에 TokenReview 를 물으면 403 이고, 그 결과가 502 다.
+# 바인딩이 있는 ServiceAccount 를 쓰는 앞의 drop 과 같은 namespace 에 두는 것은
+# 두 drop 의 SA 가 서로 달라야 하기 때문이다 (앞의 것은 namespace drop 의 SA drop).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: drop-no-tokenreview
+  namespace: drop
+  labels:
+    app.kubernetes.io/part-of: homelab-k3s-mcp-tests
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drop-no-tokenreview
+  namespace: drop
+  labels:
+    app.kubernetes.io/name: drop-no-tokenreview
+    app.kubernetes.io/part-of: homelab-k3s-mcp-tests
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: drop-no-tokenreview
+  template:
+    metadata:
+      labels:
+        app: drop-no-tokenreview
+    spec:
+      serviceAccountName: drop-no-tokenreview
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: drop
+          image: ghcr.io/dlddu/drop:4360deffa833b3d06aec45330af864cb5e2d831f
+          env:
+            - name: DATA_DIR
+              value: /data
+            - name: SA_ALLOW
+              value: homelab-k3s-mcp/homelab-k3s-mcp
+            - name: PUBLIC_BASE_URL
+              value: http://drop-no-tokenreview.drop.svc.cluster.local
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: drop-no-tokenreview
+  namespace: drop
+  labels:
+    app.kubernetes.io/part-of: homelab-k3s-mcp-tests
+spec:
+  type: ClusterIP
+  selector:
+    app: drop-no-tokenreview
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
