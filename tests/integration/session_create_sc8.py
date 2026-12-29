@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 
 import httpx
 from mcp.shared.exceptions import McpError
@@ -43,6 +44,22 @@ SESSION_NAME_PLAIN = "e2e create sc8 plain"
 #: (k8s.WorkloadMemoryRequest · k8s.WorkloadMemoryLimit). 등급 N 이면 이 값의 N 배다.
 BASE_REQUEST = "512Mi"
 BASE_LIMIT = "1Gi"
+
+_MEMORY_QUANTITY = re.compile(r"([0-9]+)([KMGT]i)?")
+_MEMORY_UNIT_BYTES = {"Ki": 1024, "Mi": 1024**2, "Gi": 1024**3, "Ti": 1024**4}
+
+
+def _memory_in_mib(value: str) -> int:
+    """One memory quantity as whole Mi — 2Gi and 2048Mi are the same amount."""
+    match = _MEMORY_QUANTITY.fullmatch(value.strip())
+    assert match, f"unparsable memory quantity: {value!r}"
+    number, unit = int(match.group(1)), match.group(2) or ""
+    return number * _MEMORY_UNIT_BYTES.get(unit, 1) // (1024**2)
+
+
+def _memory_mib_pairs(pairs: set[tuple[str, str]]) -> set[tuple[int, int]]:
+    """The pod's (request, limit) pairs counted in Mi — the unit spelling does not matter."""
+    return {(_memory_in_mib(request), _memory_in_mib(limit)) for request, limit in pairs}
 
 
 def _stored_session(session_id: str) -> dict:
@@ -96,7 +113,8 @@ async def test_session_create_sc8_the_control_plane_stored_the_tier(
     stored = _stored_session(session_id)
     assert stored.get("memoryMultiplier") == 4, stored
     pairs = _pod_memory_pairs(pod)
-    assert ("2048Mi", "4Gi") in pairs, (
+    scaled = (4 * _memory_in_mib(BASE_REQUEST), 4 * _memory_in_mib(BASE_LIMIT))
+    assert scaled in _memory_mib_pairs(pairs), (
         f"the tier-4 pod does not carry the scaled memory: {sorted(pairs)}"
     )
     print("control plane stored tier 4 ok:", sorted(pairs))
@@ -111,7 +129,8 @@ async def test_session_create_sc8_omits_an_unset_tier(session) -> dict:
     stored = _stored_session(created["id"])
     assert "memoryMultiplier" not in stored, stored
     pairs = _pod_memory_pairs(created["pod"])
-    assert (BASE_REQUEST, BASE_LIMIT) in pairs, (
+    default = (_memory_in_mib(BASE_REQUEST), _memory_in_mib(BASE_LIMIT))
+    assert default in _memory_mib_pairs(pairs), (
         f"an untiered pod must keep the default memory: {sorted(pairs)}"
     )
     print("omitted tier ok:", created["id"])
