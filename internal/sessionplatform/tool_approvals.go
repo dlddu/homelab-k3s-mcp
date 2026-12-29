@@ -103,9 +103,9 @@ func (c *Client) ToolApprovals(ctx context.Context, id string) (*ToolApprovalPag
 	return &parsed, nil
 }
 
+// DecideToolApproval relays the owner's decision to the turn waiting on it.
 // Deciding is an access, like a write. A refusal arrives distinguished: not
 // found when the call is no longer waiting (decided, closed with its turn, or
-// DecideToolApproval relays the owner's decision to the turn waiting on it.
 // past its window - nothing to retry), and conflict when the decision names
 // another call or an earlier run, which means reading the list again rather
 // than sending the same decision.

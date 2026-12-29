@@ -32,7 +32,6 @@ MOCK_URL = os.environ.get("GITHUB_MOCK_URL", "http://127.0.0.1:8093").rstrip("/"
 
 def reset_mock(**config: Any) -> None:
     """``reset_mock()`` with no arguments restores the stock mock the other
-    ``reset_mock()`` with no arguments restores the stock mock the other
     github-app files expect.
     """
     httpx.post(f"{MOCK_URL}/_admin/config", json=config, timeout=10.0).raise_for_status()

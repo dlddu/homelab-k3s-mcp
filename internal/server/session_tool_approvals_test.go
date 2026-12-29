@@ -76,7 +76,8 @@ func TestSessionToolApprovalToolsAreDeclared(t *testing.T) {
 	}
 }
 
-// has to carry back.
+// The owner reads the waiting call as the model made it — tool, arguments,
+// hash and the run's epoch — which is what a decision has to carry back.
 func TestSessionToolApprovalsListsWhatWaits(t *testing.T) {
 	fake := &fakeSessionPlatform{approvalsResponse: func(string) (*sessionplatform.ToolApprovalPage, error) {
 		return approvalPage(), nil
