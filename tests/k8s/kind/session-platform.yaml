@@ -45,9 +45,18 @@
 # session pod may do rather than relaxing a gate, and keeps this fixture from
 # granting cluster-wide read in the CI cluster.
 #
-# The image tag is the commit SHA session-platform's main declares as the
-# production pin (k8s/deployment.yaml). SHA tags are immutable there -- no
-# rolling tag, no :latest -- so the harness is reproducible.
+# The image tag is an upstream commit SHA, not a rolling tag -- no :latest --
+# so the harness is reproducible. It is the SHA that carries the memory tier
+# the session tools speak (session-platform #226 create, #246 switch/recover,
+# #247 memoryMultiplier): the pin this fixture used before
+# (b7d9f93241fb393788bc4424d8224be461d9c107) predates the tier, so the
+# control plane refused `memoryMultiplier` as an unknown field and
+# session-create/AC8 had no reachable state. Upstream publishes the control
+# plane and the data plane from one workflow under one commit SHA, so the
+# matching pair below speaks the same agent contract.
+#
+# Upstream's own production pin (k8s/deployment.yaml at cc4615f) predates the
+# tier too, so it cannot be used here; this SHA is the first one that has it.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -140,7 +149,7 @@ spec:
         kubernetes.io/arch: arm64
       containers:
         - name: control-plane
-          image: ghcr.io/dlddu/session-platform:b7d9f93241fb393788bc4424d8224be461d9c107
+          image: ghcr.io/dlddu/session-platform:6a663eae786022890e320f6819c8169dfee299ad
           ports:
             - name: http
               containerPort: 8080
@@ -149,7 +158,7 @@ spec:
             - name: CP_ADDR
               value: ":8080"
             - name: DATA_PLANE_IMAGE
-              value: ghcr.io/dlddu/session-platform-data-plane:b7d9f93241fb393788bc4424d8224be461d9c107
+              value: ghcr.io/dlddu/session-platform-data-plane:6a663eae786022890e320f6819c8169dfee299ad
           readinessProbe:
             httpGet:
               path: /api/v1/healthz
