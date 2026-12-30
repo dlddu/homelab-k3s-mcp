@@ -14,7 +14,6 @@ from _opensearch import put_doc, search
 from _tenancy import KEY_A, KEY_B, assign_two_tenants, auth, variant_urls
 
 async def test_docstore_tenancy_ac1_data_is_separate(url, admin) -> None:
-    """AC: docstore-tenancy/AC1 — the same index, id and database name are different things in two tenants."""
     assign_two_tenants(admin)
     async with open_session(url, headers=auth(KEY_A)) as a, open_session(url, headers=auth(KEY_B)) as b:
         await put_doc(a, "notes", {"title": "from a"}, doc_id="1")

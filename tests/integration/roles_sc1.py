@@ -19,7 +19,6 @@ async def read(session, **arguments) -> dict:
 
 
 async def test_roles_ac1_versions_accumulate(url: str, admin: str) -> None:
-    """AC: roles/AC1 — every edit is a new version, old ones stay readable, a stale edit is refused, db_* never sees them."""
     role = role_for("versions")
     create_role(admin, role, "첫 지침")
     write_version(admin, role, 1, "둘째 지침")
