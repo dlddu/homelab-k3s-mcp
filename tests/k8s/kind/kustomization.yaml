@@ -5,6 +5,13 @@ namespace: homelab-k3s-mcp
 
 resources:
   - ../../../k8s
+  # session-create 시나리오 7 전용 — 대기 상한이 1초인 배포 변형.
+  # 이 저장소의 GitHub App 설치 토큰에는 `workflows` 권한이 없어 `ci.yml` 의
+  # apply 스텝을 자동화 에이전트가 밀어 넣을 수 없다. 그래서 항상 켜지는
+  # kustomize 오버레이에 넣는다 — 배포 이름이 주 배포와 달라(그리고 라벨이
+  # 달라) 포트포워드는 이 배포의 파드에만 닿고, 주 배포와 자원 이름을
+  # 공유하지 않는다.
+  - session-wait-variant.yaml
 
 images:
   - name: ghcr.io/dlddu/homelab-k3s-mcp

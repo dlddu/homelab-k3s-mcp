@@ -119,7 +119,7 @@
 - **자동화**: Go 단위 `internal/server/session_create_wait_test.go`
   (`TestSessionCreateAnswersPendingWhenControlPlaneIsSlow`, `TestSessionCreateKeepsTheControlPlaneRequestAfterAnswering`,
   `TestSessionCreateWithinTheWaitReturnsTheSession`), `internal/server/session_create_outcome_test.go`
-  (`TestSessionListReportsHowAPendingCreateEnded`, `TestSessionListOmitsPendingCreatesWhenNoneWerePending`) + 통합 (미작성)
+  (`TestSessionListReportsHowAPendingCreateEnded`, `TestSessionListOmitsPendingCreatesWhenNoneWerePending`) + 통합 `tests/integration/session_create_sc7.py`
 
 ### 시나리오 8: 메모리 등급 옵션이 제어면에 그대로 실린다
 - **사전 조건**: 서버에 `SESSION_PLATFORM_ENDPOINT` 배선, 메모리 등급 옵션(session-platform
