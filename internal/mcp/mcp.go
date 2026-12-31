@@ -887,6 +887,9 @@ func sessionFields(s sessionplatform.Session) map[string]any {
 	if s.MemoryMultiplier > 1 {
 		fields["memoryMultiplier"] = s.MemoryMultiplier
 	}
+	if s.Role {
+		fields["role"] = true
+	}
 	return fields
 }
 

@@ -140,7 +140,7 @@ spec:
         kubernetes.io/arch: arm64
       containers:
         - name: control-plane
-          image: ghcr.io/dlddu/session-platform:b7d9f93241fb393788bc4424d8224be461d9c107
+          image: ghcr.io/dlddu/session-platform:aaa9e9f131ef0b81130124a54af9d84274046759
           ports:
             - name: http
               containerPort: 8080
@@ -149,7 +149,12 @@ spec:
             - name: CP_ADDR
               value: ":8080"
             - name: DATA_PLANE_IMAGE
-              value: ghcr.io/dlddu/session-platform-data-plane:b7d9f93241fb393788bc4424d8224be461d9c107
+              value: ghcr.io/dlddu/session-platform-data-plane:aaa9e9f131ef0b81130124a54af9d84274046759
+            # 운영(flux-cd-apps apps/session-platform/tenants.yaml)과 같은 테넌트 — 서버는
+            # projected 토큰(k8s/deployment.yaml session-platform-token)을 보내므로, 이 판의
+            # 제어면은 그 계정을 테넌트로 알아야 한다.
+            - name: SESSION_PLATFORM_TENANTS
+              value: '{"tenants":[{"name":"homelab-k3s-mcp","serviceAccounts":["homelab-k3s-mcp/homelab-k3s-mcp"],"workloadTypes":["*"]}]}'
           readinessProbe:
             httpGet:
               path: /api/v1/healthz
@@ -186,3 +191,19 @@ spec:
       port: 80
       targetPort: http
       protocol: TCP
+---
+# 토큰 검증(TokenReview) 권한. 운영은 flux-cd-apps 가 같은 바인딩을 붙인다.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: session-platform-control-plane-auth-delegator
+  labels:
+    app.kubernetes.io/part-of: homelab-k3s-mcp-tests
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: control-plane
+    namespace: session-platform
