@@ -135,9 +135,12 @@ type Session struct {
 	Plugins []string `json:"plugins,omitempty"`
 	// MemoryMultiplier is the session's memory tier (session-platform
 	// `control-plane/api/openapi.yaml` `memoryMultiplier`), absent at tier 1.
-	MemoryMultiplier int    `json:"memoryMultiplier,omitempty"`
-	CreatedAt        string `json:"createdAt"`
-	LastAccess       string `json:"lastAccess"`
+	MemoryMultiplier int `json:"memoryMultiplier,omitempty"`
+	// Role is true on a role session (session-platform AC-R1): its runner
+	// reads the session's role with role_get and gives it to the model.
+	Role       bool   `json:"role,omitempty"`
+	CreatedAt  string `json:"createdAt"`
+	LastAccess string `json:"lastAccess"`
 }
 
 // ReadRequest carries the absolute cursor and, for a targeted turn read, the
@@ -215,6 +218,10 @@ type CreateRequest struct {
 	// `memoryMultiplier`: 1, 2, 4, 8, 16 or 32). 0 is dropped by omitempty and
 	// the control plane uses its default tier.
 	MemoryMultiplier int `json:"memoryMultiplier,omitempty"`
+	// Role marks a role session (session-platform AC-R1). Only
+	// role_session_start sets it; the control plane refuses it for a workload
+	// type that cannot pass a role on, before anything is created.
+	Role bool `json:"role,omitempty"`
 }
 
 // Service talks to the control plane on behalf of the session tools.

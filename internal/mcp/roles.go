@@ -152,6 +152,7 @@ func (h *Handler) roleSessionStart(ctx context.Context, raw json.RawMessage) (an
 	if rerr != nil {
 		return nil, rerr
 	}
+	req.Role = true
 	if h.roles == nil {
 		return toolError(ctx, rolesUnavailable{}), nil
 	}

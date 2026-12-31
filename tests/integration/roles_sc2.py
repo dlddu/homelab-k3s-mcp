@@ -31,6 +31,7 @@ async def output_of(session, session_id: str, marker: str) -> str:
 async def test_roles_ac2_started_session_has_its_role(url: str, role: str, started: dict) -> None:
     assert (started["role"], started["version"], started["workType"]) == (role, 1, role), started
     assert started["prompt"]["sent"] is True, started
+    assert started["session"].get("role") is True, started["session"]
     session_id = started["session"]["id"]
     async with open_session(url) as owner:
         assert "role-42" in await output_of(owner, session_id, "role-42")

@@ -28,7 +28,8 @@ tenancy 변형(`tests/k8s/kind/tenancy-variant.yaml`)으로 본다. 역할 DB는
 ### 시나리오 2: 역할 세션은 역할이 기록된 뒤에 첫 지시를 받는다
 - **사전 조건**: 내용과 작업 종류가 있는 역할
 - **실행 단계**: 작업 종류와 첫 지시로 시작 → 출력 읽기 → 그 세션으로 `role_get` → 모르는 작업 종류로 시작
-- **기대 결과**: 역할·버전과 `sent: true`, 지시의 출력, 세션이 읽은 자기 역할. 모르는 작업 종류는 도구 에러이고
+- **기대 결과**: 역할·버전과 `sent: true`, 역할 세션으로 표시된 세션(`session.role: true`), 지시의 출력, 세션이
+  읽은 자기 역할. 모르는 작업 종류는 도구 에러이고
   세션이 생기지 않는다
 - **검증 AC**: AC2
 - **자동화**: Go 단위 `internal/server/roles_test.go` (`TestRoleSessionIsBoundBeforeItsFirstPrompt`,
