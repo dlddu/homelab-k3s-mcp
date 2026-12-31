@@ -86,8 +86,9 @@ session-platform 세션의 워크로드에 입력을 주입하는 도구.
 - **설명**: `toolApprovals`(선택)는 그 write 가 큐에 넣는 **`claude-code` 한 턴**의 도구 호출을 **세션
   소유자의 결정**에 거는 선택이고, 제어면의 `POST /api/v1/sessions/{id}/write` 본문에 `payload` 옆에
   실린다(session-platform `docs/prd/claude-code-workload.md` AC-E2 「턴 중 도구 승인」). `true`면 그 턴은
-  정책이 허용하는 호출마다 멈춰 소유자의 승인·거절을 기다리고, 기다리는 호출은 `session_tool_approvals`로
-  읽고 `session_tool_approval_decide`로 결정한다(`prd-session-tool-approvals`). 그 턴에만 적용된다 —
+  정책이 허용하는 호출마다 멈춰 소유자의 승인·거절을 기다리고, 기다리는 호출을
+  읽고 결정하는 도구는 이 서버에 없다 — 채팅 매니저 세션이 `platform` MCP 의 `session_tool_approvals`·
+  `session_tool_approval_decide`로 한다(session-platform `docs/prd/codex-workload.md` AC-J10). 그 턴에만 적용된다 —
   선택 없는 다음 write 는 다시 플랫폼의 방식으로 돈다. **정책을 넓히지 않는다**: 정책이 거부하는 호출은
   사람에게 가지 않고 그대로 거부된다. 생략·`false`·`null`은 모두 요청 본문에 필드가 없는 같은 요청이다.
   타입별 허용(`claude-code` 밖 타입의 거부)은 이 서버가 갖지 않고 제어면이 판정하며, 그 400은 AC4 의 다른
