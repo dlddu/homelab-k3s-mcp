@@ -116,7 +116,8 @@ func TestToolsListIncludesAllTools(t *testing.T) {
 		"session_tool_approvals", "session_tool_approval_decide", "session_delete",
 		"session_recover", "session_archive", "session_restore", "session_github_credentials_install",
 		"pocket_aide_notification_send", "pocket_aide_chat_presence_get",
-		"pocket_aide_chat_diagnostics_get", "drop_token_issue",
+		"pocket_aide_chat_diagnostics_get", "pocket_aide_app_update_get",
+		"pocket_aide_app_update_start", "drop_token_issue",
 		"role_get", "role_session_start",
 	}
 	if len(tools) != len(want) {

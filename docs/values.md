@@ -116,6 +116,7 @@
   `session_write`, `session_delete`, `session_recover`, `session_archive`, `session_restore`,
   `session_github_credentials_install`,
   `pocket_aide_notification_send`, `pocket_aide_chat_presence_get`,
+  `pocket_aide_app_update_get`, `pocket_aide_app_update_start`,
   `drop_token_issue`
 
 ### V6: 서버 운영 통계

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 
@@ -48,6 +49,54 @@ func (h *Handler) pocketAideNotificationSend(ctx context.Context, raw json.RawMe
 		return toolError(ctx, err), nil
 	}
 	return successResult(map[string]any{"devices": res.Devices, "sent": res.Sent}), nil
+}
+
+func (h *Handler) pocketAideAppUpdateGet(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	var in struct {
+		UpdateID *string `json:"update_id"`
+	}
+	if rerr := decodeStrict(raw, &in); rerr != nil {
+		return nil, rerr
+	}
+	id := ""
+	if in.UpdateID != nil {
+		if id = *in.UpdateID; id == "" {
+			return nil, errf(-32602, "update_id must not be empty")
+		}
+	}
+	res, err := h.pocketAide.AppUpdates(ctx, id)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	return successResult(res), nil
+}
+
+func (h *Handler) pocketAideAppUpdateStart(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	var in pocketaide.AppUpdateStart
+	if rerr := decodeStrict(raw, &in); rerr != nil {
+		return nil, rerr
+	}
+	if err := in.Validate(); err != nil {
+		return toolError(ctx, err), nil
+	}
+	res, err := h.pocketAide.StartAppUpdate(ctx, in)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	return successResult(res), nil
+}
+
+// decodeStrict refuses unknown arguments, so a url or a user passed to an app update tool is an error and not ignored.
+func decodeStrict(raw json.RawMessage, out any) *rpcErr {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		raw = json.RawMessage("{}")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(out); err != nil {
+		return errf(-32602, "invalid arguments: %v", err)
+	}
+	return nil
 }
 
 func (h *Handler) pocketAideChatPresenceGet(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
