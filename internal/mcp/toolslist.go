@@ -1132,7 +1132,7 @@ const toolsListJSON = `{
     },
     {
       "name": "session_write",
-      "description": "Inject input into a session-platform session's workload. What the payload means depends on the session's workloadType: for 'shell' it is written to the PTY's stdin (a command, or keystrokes); for an agent type ('claude-code', 'codex-chat', 'codex-task', 'minimax-code') it is queued as one prompt run, and prompts run one at a time in the order they were written. Either way the call is NON-BLOCKING — it returns once the control plane accepts the payload, not once the workload finishes — so a supporting worker can return its ticket and accepted_seq. The response carries no output and anything produced in response is recovered afterwards with session_read. Writing is NOT passive for an idle session: like session_read it promotes it to active first. An archived (snapshot) session is refused, not restored: call session_restore first and write once session_list reports it active. The branch that served the call is reported as 'path' ('active' or 'idle->active->write') and the session is returned as it stands after the write, so a write that woke a parked session is never silent. Refusals arrive distinguished: an unknown id is a not-found error, an archived session is refused without anything being sent, a payload over the per-write limit (1 MiB per prompt) and an exhausted output quota are both permanent (retrying will not help, and existing output stays readable), while a full prompt queue is the one refusal worth retrying once a queued prompt finishes. For a 'claude-code' session, 'toolApprovals': true asks for every tool call of the one turn this write queues that the platform policy allows to wait for YOUR decision — the turn stops at each such call until you approve or deny it with session_tool_approval_decide, and session_tool_approvals is where you read what is waiting. It does not widen the policy: calls the policy denies stay denied and never reach you. Omitted or false runs the turn the platform's own way, and the next write without it does too. Asking it of any other workload type is refused with an invalid-argument error and nothing is written. Requires SESSION_PLATFORM_ENDPOINT on the server.",
+      "description": "Inject input into a session-platform session's workload. What the payload means depends on the session's workloadType: for 'shell' it is written to the PTY's stdin (a command, or keystrokes); for an agent type ('claude-code', 'codex-chat', 'codex-task', 'minimax-code') it is queued as one prompt run, and prompts run one at a time in the order they were written. Either way the call is NON-BLOCKING — it returns once the control plane accepts the payload, not once the workload finishes — so a supporting worker can return its ticket and accepted_seq. The response carries no output and anything produced in response is recovered afterwards with session_read. Writing is NOT passive for an idle session: like session_read it promotes it to active first. An archived (snapshot) session is refused, not restored: call session_restore first and write once session_list reports it active. The branch that served the call is reported as 'path' ('active' or 'idle->active->write') and the session is returned as it stands after the write, so a write that woke a parked session is never silent. Refusals arrive distinguished: an unknown id is a not-found error, an archived session is refused without anything being sent, a payload over the per-write limit (1 MiB per prompt) and an exhausted output quota are both permanent (retrying will not help, and existing output stays readable), while a full prompt queue is the one refusal worth retrying once a queued prompt finishes. For a 'claude-code' session, 'toolApprovals': true asks for every tool call of the one turn this write queues that the platform policy allows to wait for a decision — the turn stops at each such call until it is approved or denied, or its window passes. This server has no tool that reads or decides those calls: a chat manager session does it with session_tool_approvals and session_tool_approval_decide on its 'platform' MCP server. It does not widen the policy: calls the policy denies stay denied and are never listed. Omitted or false runs the turn the platform's own way, and the next write without it does too. Asking it of any other workload type is refused with an invalid-argument error and nothing is written. Requires SESSION_PLATFORM_ENDPOINT on the server.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1146,7 +1146,7 @@ const toolsListJSON = `{
           },
           "toolApprovals": {
             "type": "boolean",
-            "description": "Ask for the tool calls of the one 'claude-code' turn this write queues to wait for the session owner's decision. true stops the turn at every call the platform policy allows until it is decided (read them with session_tool_approvals, decide with session_tool_approval_decide); the policy's own denials are unaffected and never put to a person. It applies to this turn only — the next write without it runs the platform's own way. The control plane refuses it on a session of another workload type without activating the session. Null is the same as omitting it, as for the other arguments."
+            "description": "Ask for the tool calls of the one 'claude-code' turn this write queues to wait for the session owner's decision. true stops the turn at every call the platform policy allows until it is decided, which a chat manager session does on its 'platform' MCP server, not here; the policy's own denials are unaffected and never put to a person. It applies to this turn only — the next write without it runs the platform's own way. The control plane refuses it on a session of another workload type without activating the session. Null is the same as omitting it, as for the other arguments."
           },
           "turnKey": {
             "type": "string",
@@ -1159,71 +1159,6 @@ const toolsListJSON = `{
       },
       "annotations": {
         "title": "Write to Session",
-        "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": false,
-        "openWorldHint": true
-      }
-    },
-    {
-      "name": "session_tool_approvals",
-      "description": "List the tool calls a 'claude-code' session's running turn has put to you for a decision. Only a turn queued by a session_write with 'toolApprovals': true stops this way, and only the calls the platform policy already allows reach you — a call the policy denies is denied without asking anyone, so nothing here is a way around it. Each entry carries the tool, the arguments THE MODEL asked for (an approval runs them unchanged — there is no way to edit them), 'argsHash' (a sha256 over the tool and those arguments), 'toolUseId' and 'expiresAt'; the response also carries 'epoch', which names the run of the session these calls were put up in. Pass the entry's 'id', its 'argsHash' and that 'epoch' to session_tool_approval_decide: that is how a decision is bound to the exact call you read. This call is PASSIVE — like session_list it never promotes an idle session, never restores a snapshot and does not count as an access; a session with no live pod has no running turn, so it lists nothing. The list is a point in time: a call disappears from it once decided, once its turn ends, once a snapshot closes it, or once its window passes, so read it again rather than caching ids. Refusals arrive distinguished: an unknown id is a not-found error, and a session of another workload type is an invalid-argument error. Requires SESSION_PLATFORM_ENDPOINT on the server.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "Session id, as reported by session_list."
-          }
-        },
-        "required": ["id"],
-        "additionalProperties": false
-      },
-      "annotations": {
-        "title": "List Waiting Tool Calls",
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": true
-      }
-    },
-    {
-      "name": "session_tool_approval_decide",
-      "description": "Approve or deny one tool call a 'claude-code' session's running turn is waiting on. An approval lets that one call run with the arguments the model made, unchanged; a denial refuses it with your 'reason', which the model receives as the tool's result. Either way the turn goes on with the decision inside the same turn, and the session's output records what was asked, who decided and the 'note'. The decision is BOUND to the call you read: pass the 'id', the 'argsHash' and the 'epoch' exactly as session_tool_approvals reported them. A mismatch is refused rather than applied — a conflict error means the model has changed that call's arguments since you read them, or the session has restarted/been restored into a new run, and the fix is to list again and decide on what is waiting now. A call that is no longer waiting (already decided, closed with its turn, or past its window) is a not-found error, so a repeated decision changes nothing. One decision per call; there is no bulk form and no standing approval. Deciding counts as an access, like a write. Who decided is recorded as the identity this server authenticates as, not anything passed here. Requires SESSION_PLATFORM_ENDPOINT on the server.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "Session id, as reported by session_list."
-          },
-          "approvalId": {
-            "type": "string",
-            "description": "The waiting call's 'id' from session_tool_approvals ('ap_' and 16 hex digits)."
-          },
-          "decision": {
-            "type": "string",
-            "enum": ["approve", "deny"],
-            "description": "'approve' runs the call as the model made it; 'deny' refuses it and the model gets the reason as the tool's result."
-          },
-          "argsHash": {
-            "type": "string",
-            "description": "The 'argsHash' session_tool_approvals reported for this call. It binds the decision to the arguments you actually read."
-          },
-          "epoch": {
-            "type": "string",
-            "description": "The 'epoch' session_tool_approvals reported with the list. It binds the decision to the run of the session that put the call up."
-          },
-          "note": {
-            "type": "string",
-            "description": "Why, for the session's record; on a denial the model receives it as the tool's result. Optional. (Named 'note' rather than 'reason' because this server reserves 'reason' for the approval gate's own argument.)"
-          }
-        },
-        "required": ["id", "approvalId", "decision", "argsHash", "epoch"],
-        "additionalProperties": false
-      },
-      "annotations": {
-        "title": "Decide a Waiting Tool Call",
         "readOnlyHint": false,
         "destructiveHint": true,
         "idempotentHint": false,
@@ -1329,44 +1264,6 @@ const toolsListJSON = `{
       }
     },
     {
-      "name": "session_github_credentials_install",
-      "description": "Install a short-lived GitHub token (about one hour) for git and gh inside a 'claude-code' or 'codex-task' session-platform session, so that session's next turns can clone, push and open pull requests. The token is issued by that session's OWN pod — its K3s MCP sidecar calls github_app_installation_token with 'repositories' and 'permissions' exactly as given here — and written straight into that session's HOME: ~/.git-credentials (with a github.com credential helper in ~/.gitconfig) and gh's ~/.config/gh/hosts.yml. The token is never returned to you and never passes through this conversation: the result carries only expiresAt, repositorySelection, permissions, the files written, the session and the 'path' that served the call. Calling again replaces that session's github.com credentials, which is how to renew them after expiry. Like session_write it brings an idle session active; an archived (snapshot) session is refused, not restored — call session_restore first. Refusals arrive distinguished: an unknown id is a not-found error; another workload type (shell, codex-chat, minimax-code) or a malformed argument is an invalid-argument error; an API error naming 503 means that session's sidecar holds no K3s MCP token, and one naming 502 means the K3s MCP was asked and issued nothing — in both cases nothing was written. When this server calls as a tenant, only that tenant's sessions can be targeted. Requires SESSION_PLATFORM_ENDPOINT on the server.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "Session id of the claude-code or codex-task session to install into, as reported by session_list or session_create."
-          },
-          "repositories": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Optional repository names (without owner) to restrict the token to, as for github_app_installation_token. Omit for every repository the App is installed on."
-          },
-          "permissions": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Optional map of permission name to access level (e.g. { \"contents\": \"write\", \"pull_requests\": \"write\" }), as for github_app_installation_token."
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "additionalProperties": false
-      },
-      "annotations": {
-        "title": "Install GitHub Credentials in Session",
-        "readOnlyHint": false,
-        "destructiveHint": false,
-        "idempotentHint": false,
-        "openWorldHint": true
-      }
-    },
-    {
       "name": "pocket_aide_notification_send",
       "description": "Send a plain push notification to the phone of the person who registered this server as a caller in PocketAide (dlddu/pocket-aide). The title and body arrive exactly as given on every device that person has registered, and PocketAide keeps the notification in that person's history together with the requester you write. requester is required: name who is asking for this notification in your own words — the person or agent and what it is working on (e.g. \"Claude Code 세션 — dear-baby 구버전 정리\" or \"reconciler 정합성 루프\"). It is shown as written and is not verified. No approval is created, so use it for status updates that need no decision (a long task finished, a job failed). The recipient is fixed by that registration and is not a parameter. Returns how many devices are registered (devices) and how many APNs accepted (sent); devices = 0 is not an error but means nobody was reached. Uses the same PocketAide address and service account token as the approval gate (APPROVAL_GATE_URL).",
       "inputSchema": {
@@ -1393,38 +1290,6 @@ const toolsListJSON = `{
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
-        "openWorldHint": true
-      }
-    },
-    {
-      "name": "pocket_aide_chat_presence_get",
-      "description": "Ask whether the person who registered this server as a caller in PocketAide (dlddu/pocket-aide) is looking at its chat screen right now. Use it to choose how to reach them: while they are present, an answer in the chat is read at once and a push would be redundant; while they are away, pocket_aide_notification_send is what actually reaches them. Presence comes from that screen's own polling — PocketAide counts the chat screen as present for 45 seconds after its last read — so it means 'the chat screen was open within the last 45 seconds', not 'the phone is unlocked'. Returns present (true while inside that window), last_seen_at (unix seconds of the last read, or null when PocketAide has not seen that screen at all — null means unknown, whereas present=false with a time means they were there and left) and ttl_seconds (the window, 45). Takes no arguments: the subject is fixed by that caller registration, and no other person's presence can be asked for. This tool only reads — it creates no approval request, sends no notification and does not disturb the owner. Uses the same PocketAide address and service account token as the approval gate (APPROVAL_GATE_URL).",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "annotations": {
-        "title": "Get PocketAide Chat Presence",
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": true
-      }
-    },
-    {
-      "name": "pocket_aide_chat_diagnostics_get",
-      "description": "Read what PocketAide's chat screen (dlddu/pocket-aide) noticed about recent gestures on it, for the person who registered this server as a caller. This exists to chase one reported fault — a tap or a long press on a long AI answer does nothing, while the same gesture on a short one works, and the copy chip under it fails only sometimes — so the events say which layer of the screen saw the pointer, where against the bubble it landed, how far it travelled and whether a handler ran. Each event has at (unix milliseconds on the device), kind (pointer_down, pointer_up, pointer_cancel, selection_shown, selection_gone, link_handler, system_open, copy_handler), surface (list, bubble, text, link, chip, my_bubble, queued_bubble, avatar, list_end_button) and, where they apply, bubble_height (le_1vp, 1_2vp, gt_2vp — the bubble against the list's viewport), zone (text, rule, chip, inside, below_8dp, below_24dp, outside — where the press was against the bubble it was on or under, as a bucket and never a coordinate), travel (le_8dp, 8_24dp, gt_24dp), duration (le_200ms, 200_600ms, gt_600ms), reason (activity_not_found, security, other), streaming, scrolling, ok and target (a digest the phone computed, so the same address can be recognised across trials without the address being recorded). Read the chain: pointer_down on list and bubble but not text means the touch never reached the text; all three then pointer_cancel with gt_24dp means it reached it and was cancelled; a pointer_down on list_end_button with zone=chip means the button floating over the list's corner took a press aimed at the copy chip; zone=rule or below_8dp with no copy_handler means the press missed the chip by a few pixels; pointer_down on link then no link_handler means the link's glyphs were pressed and the gesture was taken on the way; link_handler with system_open ok=false means the link was pressed and the system would not open it. Also returns count, dropped and capacity (how many events PocketAide's per-user cap pushed out before they were read, and what that cap is — dropped above 0 means the beginning of the window is missing, so read the chain as incomplete) and retention_seconds (PocketAide keeps these events for two hours and nothing longer). It carries no message text, no address, no clipboard and no credential — PocketAide refuses to store anything outside that vocabulary. Takes no arguments: the subject is fixed by the caller registration, no other person's or session's events can be asked for, and this is not a general log reader — it returns only that one buffer. This tool only reads — it creates no approval request, sends no notification and does not disturb the owner; emptying the buffer is the app's own doing, on the chat screen opening. Uses the same PocketAide address and service account token as the approval gate (APPROVAL_GATE_URL).",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "annotations": {
-        "title": "Get PocketAide Chat Diagnostics",
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
         "openWorldHint": true
       }
     },
