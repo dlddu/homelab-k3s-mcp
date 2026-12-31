@@ -36,10 +36,6 @@ const (
 	// then downloads and applies the archive. The control plane runs it on to
 	// its own 15-minute backstop even after this client gives up.
 	restoreTimeout = 10 * time.Minute
-	// A GitHub credentials install asks the session pod's K3s MCP sidecar for
-	// one token and writes a few files. It stays under the public edge's 30s
-	// idle timeout, which session_github_credentials_install answers within.
-	githubCredentialsTimeout = 25 * time.Second
 )
 
 func sessionPath(id string) string { return sessionsPath + "/" + url.PathEscape(id) }
@@ -53,10 +49,6 @@ func recoverPath(id string) string { return sessionsPath + "/" + url.PathEscape(
 func snapshotPath(id string) string { return sessionsPath + "/" + url.PathEscape(id) + "/snapshot" }
 
 func switchPath(id string) string { return sessionsPath + "/" + url.PathEscape(id) + "/switch" }
-
-func githubCredentialsPath(id string) string {
-	return sessionsPath + "/" + url.PathEscape(id) + "/github-credentials"
-}
 
 type errKind int
 
@@ -143,9 +135,12 @@ type Session struct {
 	Plugins []string `json:"plugins,omitempty"`
 	// MemoryMultiplier is the session's memory tier (session-platform
 	// `control-plane/api/openapi.yaml` `memoryMultiplier`), absent at tier 1.
-	MemoryMultiplier int    `json:"memoryMultiplier,omitempty"`
-	CreatedAt        string `json:"createdAt"`
-	LastAccess       string `json:"lastAccess"`
+	MemoryMultiplier int `json:"memoryMultiplier,omitempty"`
+	// Role is true on a role session (session-platform AC-R1): its runner
+	// reads the session's role with role_get and gives it to the model.
+	Role       bool   `json:"role,omitempty"`
+	CreatedAt  string `json:"createdAt"`
+	LastAccess string `json:"lastAccess"`
 }
 
 // ReadRequest carries the absolute cursor and, for a targeted turn read, the
@@ -223,6 +218,10 @@ type CreateRequest struct {
 	// `memoryMultiplier`: 1, 2, 4, 8, 16 or 32). 0 is dropped by omitempty and
 	// the control plane uses its default tier.
 	MemoryMultiplier int `json:"memoryMultiplier,omitempty"`
+	// Role marks a role session (session-platform AC-R1). Only
+	// role_session_start sets it; the control plane refuses it for a workload
+	// type that cannot pass a role on, before anything is created.
+	Role bool `json:"role,omitempty"`
 }
 
 // Service talks to the control plane on behalf of the session tools.
@@ -241,32 +240,6 @@ type Service interface {
 	ListSessions(ctx context.Context) ([]Session, error)
 	ReadSession(ctx context.Context, id string, read ReadRequest) (*ReadResult, error)
 	WriteSession(ctx context.Context, id, payload string, opts WriteOptions) (*WriteResult, error)
-	// ToolApprovals is a passive read like ListSessions; DecideToolApproval is
-	// an access like WriteSession (tool_approvals.go).
-	ToolApprovals(ctx context.Context, id string) (*ToolApprovalPage, error)
-	DecideToolApproval(ctx context.Context, id, approvalID string, decision ToolApprovalDecision) error
-	// InstallGitHubCredentials has a claude-code or codex-task session's own
-	// pod issue a GitHub token and install it for its git and gh
-	// (session-platform AC-E10).
-	InstallGitHubCredentials(ctx context.Context, id string, req GitHubCredentialsRequest) (*GitHubCredentialsResult, error)
-}
-
-// GitHubCredentialsRequest is what the session's pod asks its K3s MCP
-// sidecar's github_app_installation_token for, passed on as given.
-type GitHubCredentialsRequest struct {
-	Repositories []string          `json:"repositories,omitempty"`
-	Permissions  map[string]string `json:"permissions,omitempty"`
-}
-
-// GitHubCredentialsResult is what the control plane reports for an install:
-// the issued token's metadata and the files written, never the token.
-type GitHubCredentialsResult struct {
-	Session             Session  `json:"session"`
-	Path                string   `json:"path"`
-	ExpiresAt           string   `json:"expiresAt"`
-	RepositorySelection string   `json:"repositorySelection"`
-	Permissions         string   `json:"permissions"`
-	Files               []string `json:"files"`
 }
 
 // Unavailable is a Service that fails every call with the same reason.
@@ -312,11 +285,6 @@ func (u *Unavailable) GetSession(context.Context, string) (*Session, error) {
 	return nil, unavailable(u.reason)
 }
 
-// InstallGitHubCredentials always fails with the configured reason.
-func (u *Unavailable) InstallGitHubCredentials(context.Context, string, GitHubCredentialsRequest) (*GitHubCredentialsResult, error) {
-	return nil, unavailable(u.reason)
-}
-
 // ListSessions always fails with the configured reason.
 func (u *Unavailable) ListSessions(context.Context) ([]Session, error) {
 	return nil, unavailable(u.reason)
@@ -325,15 +293,6 @@ func (u *Unavailable) ListSessions(context.Context) ([]Session, error) {
 // ReadSession always fails with the configured reason.
 func (u *Unavailable) ReadSession(context.Context, string, ReadRequest) (*ReadResult, error) {
 	return nil, unavailable(u.reason)
-}
-
-// WriteSession always fails with the configured reason.
-func (u *Unavailable) ToolApprovals(context.Context, string) (*ToolApprovalPage, error) {
-	return nil, unavailable(u.reason)
-}
-
-func (u *Unavailable) DecideToolApproval(context.Context, string, string, ToolApprovalDecision) error {
-	return unavailable(u.reason)
 }
 
 func (u *Unavailable) WriteSession(context.Context, string, string, WriteOptions) (*WriteResult, error) {
@@ -349,7 +308,6 @@ type Client struct {
 	create    *http.Client
 	archive   *http.Client
 	restore   *http.Client
-	github    *http.Client
 }
 
 // FromEnv builds a Client from SESSION_PLATFORM_ENDPOINT, the control plane's
@@ -381,7 +339,6 @@ func FromEnv() (*Client, error) {
 		create:    &http.Client{Timeout: createTimeout},
 		archive:   &http.Client{Timeout: archiveTimeout},
 		restore:   &http.Client{Timeout: restoreTimeout},
-		github:    &http.Client{Timeout: githubCredentialsTimeout},
 	}, nil
 }
 
@@ -523,54 +480,6 @@ func (c *Client) RecoverSession(ctx context.Context, id string, opts RestoreOpti
 		return nil, apiError(fmt.Sprintf("parse recovered session: %v", err))
 	}
 	return &recovered, nil
-}
-
-// InstallGitHubCredentials asks the control plane to have the session's own
-// pod issue a GitHub token through its K3s MCP sidecar and write it into the
-// session's git and gh files (session-platform AC-E10). The token stays in
-// that pod; the answer is its metadata.
-func (c *Client) InstallGitHubCredentials(ctx context.Context, id string, in GitHubCredentialsRequest) (*GitHubCredentialsResult, error) {
-	if id == "" {
-		return nil, invalidArgument("session id is required")
-	}
-	endpoint := c.endpoint + githubCredentialsPath(id)
-	body, err := json.Marshal(in)
-	if err != nil {
-		return nil, apiError(fmt.Sprintf("build request: %v", err))
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, apiError(fmt.Sprintf("build request: %v", err))
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.send(c.github, req)
-	if err != nil {
-		return nil, sendError("post", endpoint, err)
-	}
-	defer resp.Body.Close()
-
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	message := controlPlaneMessage(respBody, resp.Status)
-	switch {
-	case resp.StatusCode == http.StatusNotFound:
-		return nil, notFound(fmt.Sprintf("session %q: %s", id, message))
-	case resp.StatusCode == http.StatusBadRequest, resp.StatusCode == http.StatusUnprocessableEntity:
-		return nil, invalidArgument(message)
-	case resp.StatusCode == http.StatusConflict:
-		return nil, conflict(fmt.Sprintf("session %q: %s", id, message))
-	case resp.StatusCode < 200 || resp.StatusCode >= 300:
-		// 502 (the K3s MCP issued nothing) and 503 (the session's sidecar
-		// holds no K3s MCP token) are about that session, not about this
-		// server's configuration, so they are not the unavailable kind.
-		return nil, apiError(fmt.Sprintf("%s returned %s: %s", endpoint, resp.Status, message))
-	}
-
-	var parsed GitHubCredentialsResult
-	if err := json.Unmarshal(respBody, &parsed); err != nil {
-		return nil, apiError(fmt.Sprintf("parse GitHub credentials result: %v", err))
-	}
-	return &parsed, nil
 }
 
 // ArchiveSession freezes a session now instead of waiting for the 60-minute

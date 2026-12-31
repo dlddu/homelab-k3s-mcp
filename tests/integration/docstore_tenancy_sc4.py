@@ -13,7 +13,6 @@ from _helpers import open_session, wait_for_healthz
 from _tenancy import KEY_A, KEY_B, assign_two_tenants, auth, identity_of, post, variant_urls
 
 async def test_docstore_tenancy_ac4_assignments_are_out_of_reach(url, admin) -> None:
-    """AC: docstore-tenancy/AC4 — db_* never sees the assignment database, and the admin refuses what would open it."""
     assign_two_tenants(admin)
     async with open_session(url, headers=auth(KEY_A)) as session:
         structured(await exec_sql(session, "tenancy", "CREATE TABLE IF NOT EXISTS mine (v)"))
