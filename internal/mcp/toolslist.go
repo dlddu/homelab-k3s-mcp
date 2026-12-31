@@ -1429,6 +1429,60 @@ const toolsListJSON = `{
       }
     },
     {
+      "name": "pocket_aide_app_update_get",
+      "description": "Read which copies of the PocketAide Android app (dlddu/pocket-aide) the person who registered this server as a caller has installed, the newest build they may install without the Play Store, and how recent updates went. Without update_id it returns installations (installation_id, name, version_code — the version that copy last reported running — sdk_int, direct_update, reported_at), latest_release (version_code, sha256, commit_sha, or null when nothing is published) and requests. With update_id it returns that one update. state is REQUESTED (accepted, the app has not picked it up — it looks every 15 seconds while it is open on screen), DOWNLOADING, AWAITING_USER (the phone is asking the person to confirm; reason install_permission means they must first allow this app to install apps), INSTALLED (the new version has started and reported itself), FAILED (see reason: offline, download_failed, integrity_mismatch, signature_mismatch, wrong_package, not_newer, incompatible, storage, blocked, conflict, install_failed), CANCELLED (the person declined) or EXPIRED (an hour without progress). current_version is what the phone really runs, so report an update as done only when state is INSTALLED. Only that person's own devices are visible. This tool only reads.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "update_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "Optional: request.id returned by pocket_aide_app_update_start. Omit for the overview."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Get PocketAide App Updates",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "pocket_aide_app_update_start",
+      "description": "Start an update of the PocketAide Android app on one device of the person who registered this server as a caller, without opening the Play Store. Call it only when that person asked for the update. First call pocket_aide_app_update_get, then pass the installation_id of the device they mean and the version_code of latest_release. It only leaves a request: the app on the phone downloads the published build, checks it, and the phone itself asks the person to confirm; nothing here can skip that. Asking again for the same device and version joins the update already under way (created = false) instead of starting another. Refused with a reason: not_found (not this person's device, or not a published version), unsupported_installation (that build has no direct update — it has to be updated through Play once), not_newer, incompatible, other_update_active. There is no URL parameter: only builds published by PocketAide's own release workflow can be installed. A success means the request was accepted, not that the app was updated; follow request.id with pocket_aide_app_update_get.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "installation_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "installation_id of the device to update, from pocket_aide_app_update_get."
+          },
+          "version_code": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "version_code of the published release to install."
+          },
+          "requester": {
+            "type": "string",
+            "description": "Who is asking, written by you: the person or agent and what it is working on. 1 to 200 characters after trimming. Shown on the phone as written; not verified."
+          }
+        },
+        "required": ["installation_id", "version_code", "requester"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Start PocketAide App Update",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "drop_token_issue",
       "description": "Issue a short-lived API token for drop (dlddu/drop), the homelab file share that keeps files up to 30 days and hands them out by id + password. This tool ONLY issues the token: it never sends or receives file contents, and it has no file or content parameter. Do the actual upload and download yourself with curl in a shell, using the command templates returned in usage (export DROP_TOKEN once from usage.setup, then run the commands), and always save downloads to disk with -o — file bytes passing through tool arguments or results would be dumped into the conversation context and burn it, so they must move only through curl. Returns token, expires_at (call again once it passes), max_days (the longest retention a drop made with this token may ask for), base_url (where to send the curl requests), created_by and usage. Each call creates a new token on drop. Requires DROP_URL on the server.",
       "inputSchema": {

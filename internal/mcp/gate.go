@@ -219,6 +219,20 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).pocketAideChatDiagnosticsGet,
 	},
+	"pocket_aide_app_update_get": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "reads the owner's PocketAide installations and app updates; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).pocketAideAppUpdateGet,
+	},
+	"pocket_aide_app_update_start": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "asks the owner's PocketAide app to update itself, which the phone confirms; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).pocketAideAppUpdateStart,
+	},
 	"drop_token_issue": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,

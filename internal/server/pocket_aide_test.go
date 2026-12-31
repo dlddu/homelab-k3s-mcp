@@ -36,6 +36,14 @@ func (f *fakePocketAide) ChatPresence(context.Context) (*pocketaide.ChatPresence
 	return f.presence, f.err
 }
 
+func (f *fakePocketAide) AppUpdates(context.Context, string) (map[string]any, error) {
+	return map[string]any{}, f.err
+}
+
+func (f *fakePocketAide) StartAppUpdate(context.Context, pocketaide.AppUpdateStart) (map[string]any, error) {
+	return map[string]any{}, f.err
+}
+
 func (f *fakePocketAide) ChatDiagnostics(context.Context) (*pocketaide.ChatDiagnostics, error) {
 	f.diagCalls++
 	return f.diagnostics, f.err
