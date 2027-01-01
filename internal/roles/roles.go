@@ -177,6 +177,29 @@ CREATE TRIGGER IF NOT EXISTS role_permission_is_immutable BEFORE UPDATE ON role_
 BEGIN SELECT RAISE(ABORT, 'a permission revision never changes'); END;
 CREATE TRIGGER IF NOT EXISTS role_permission_is_kept BEFORE DELETE ON role_permission
 BEGIN SELECT RAISE(ABORT, 'a permission revision is never deleted'); END;
+CREATE TABLE IF NOT EXISTS role_change (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  role TEXT NOT NULL REFERENCES role(name),
+  kind TEXT NOT NULL CHECK (kind IN ('version', 'permission')),
+  base INTEGER NOT NULL,
+  payload TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  proposed_by TEXT NOT NULL,
+  proposed_at TEXT NOT NULL,
+  approval_id TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK (status IN ('pending', 'applying', 'applied', 'rejected', 'expired', 'refused', 'failed')),
+  status_note TEXT NOT NULL DEFAULT '',
+  settled_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TRIGGER IF NOT EXISTS role_change_is_frozen
+BEFORE UPDATE OF role, kind, base, payload, reason, proposed_by, proposed_at, approval_id ON role_change
+BEGIN SELECT RAISE(ABORT, 'a change proposal never changes once made'); END;
+CREATE TRIGGER IF NOT EXISTS role_change_moves_forward BEFORE UPDATE OF status ON role_change
+WHEN NOT ((OLD.status = 'pending' AND NEW.status IN ('applying', 'rejected', 'expired', 'refused'))
+  OR (OLD.status = 'applying' AND NEW.status IN ('applied', 'failed')))
+BEGIN SELECT RAISE(ABORT, 'a change proposal only moves forward'); END;
+CREATE TRIGGER IF NOT EXISTS role_change_is_kept BEFORE DELETE ON role_change
+BEGIN SELECT RAISE(ABORT, 'a change proposal is never deleted'); END;
 CREATE TRIGGER IF NOT EXISTS role_version_becomes_current AFTER INSERT ON role_version
 BEGIN UPDATE role SET current = NEW.version WHERE name = NEW.role; END;
 CREATE TRIGGER IF NOT EXISTS role_version_is_immutable BEFORE UPDATE ON role_version
@@ -397,12 +420,13 @@ func (s *Store) RemoveRole(ctx context.Context, name string) error {
 	n, err := s.exec(ctx, `DELETE FROM role WHERE name = ?1
 AND NOT EXISTS (SELECT 1 FROM role_version WHERE role = ?1)
 AND NOT EXISTS (SELECT 1 FROM role_permission WHERE role = ?1)
+AND NOT EXISTS (SELECT 1 FROM role_change WHERE role = ?1)
 AND NOT EXISTS (SELECT 1 FROM work_type WHERE role = ?1)`, name)
 	if err != nil {
 		return err
 	}
 	if n == 0 {
-		return invalid("%s 역할이 없거나, 이미 내용·권한·작업 종류가 있어 지울 수 없습니다", name)
+		return invalid("%s 역할이 없거나, 이미 내용·권한·작업 종류·변경 제안이 있어 지울 수 없습니다", name)
 	}
 	return nil
 }
@@ -524,14 +548,14 @@ WHERE role = ? ORDER BY revision DESC LIMIT 1`, role)
 	return p, err == nil, err
 }
 
-// SavePermission writes the next permission of a role. base is the newest
-// revision the writer had seen, as for AddVersion.
-func (s *Store) SavePermission(ctx context.Context, p Permission, base int64) error {
+// NormalizePermission checks a permission's tools and grades and returns its
+// tools sorted and once each.
+func NormalizePermission(p Permission) (Permission, error) {
 	tools := make([]string, 0, len(p.Tools))
 	for _, t := range p.Tools {
 		t = strings.TrimSpace(t)
 		if !toolName.MatchString(t) {
-			return invalid("도구 이름이 올바르지 않습니다: %q", t)
+			return Permission{}, invalid("도구 이름이 올바르지 않습니다: %q", t)
 		}
 		if !slices.Contains(tools, t) {
 			tools = append(tools, t)
@@ -541,13 +565,42 @@ func (s *Store) SavePermission(ctx context.Context, p Permission, base int64) er
 	grades := map[string]int{}
 	for workType, grade := range p.Grades {
 		if !slug.MatchString(workType) {
-			return invalid("작업 종류 이름이 올바르지 않습니다: %q", workType)
+			return Permission{}, invalid("작업 종류 이름이 올바르지 않습니다: %q", workType)
 		}
 		if grade != GradeRead && grade != GradeApproved {
-			return invalid("%s 작업 종류의 등급은 0이나 1입니다 (받은 값 %d)", workType, grade)
+			return Permission{}, invalid("%s 작업 종류의 등급은 0이나 1입니다 (받은 값 %d)", workType, grade)
 		}
 		grades[workType] = grade
 	}
+	p.Tools, p.Grades = tools, grades
+	return p, nil
+}
+
+// Narrows reports whether next opens nothing that current does not: no tool
+// current lacks, no work type at a higher grade. A narrowing needs no
+// approval (design: 권한을 줄이는 변경은 승인 없이 바로).
+func Narrows(current, next Permission) bool {
+	for _, t := range next.Tools {
+		if !slices.Contains(current.Tools, t) {
+			return false
+		}
+	}
+	for workType, grade := range next.Grades {
+		if grade > current.Grade(workType) {
+			return false
+		}
+	}
+	return true
+}
+
+// SavePermission writes the next permission of a role. base is the newest
+// revision the writer had seen, as for AddVersion.
+func (s *Store) SavePermission(ctx context.Context, p Permission, base int64) error {
+	p, err := NormalizePermission(p)
+	if err != nil {
+		return err
+	}
+	tools, grades := p.Tools, p.Grades
 	note, err := checkText("바꾼 이유", p.Note, maxNote)
 	if err != nil {
 		return err

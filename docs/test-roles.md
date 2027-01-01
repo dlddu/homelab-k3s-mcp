@@ -7,6 +7,7 @@
 - AC4: 소유자도 역할 세션도 아닌 호출자는 거부된다 (PRD: roles)
 - AC5: 도구 표기와 미설정 시 도구 에러 (PRD: roles)
 - AC6: 역할 세션은 역할의 최신 권한이 여는 도구만 부른다 (PRD: roles)
+- AC7: 변경 제안은 사람이 승인해야 제안 그대로 반영된다 (PRD: roles)
 
 주 배포는 인증을 끄고 돌아, 세션 헤더가 없는 호출은 소유자이고 있는 호출은 그 세션이다. API 키 호출자는
 tenancy 변형(`tests/k8s/kind/tenancy-variant.yaml`)으로 본다. 역할 DB는 docstore 픽스처 하나라 두 배포가
@@ -74,3 +75,15 @@ tenancy 변형(`tests/k8s/kind/tenancy-variant.yaml`)으로 본다. 역할 DB는
   `TestGradeZeroOpensOnlyTheReadOnlyToolsOfTheList`, `TestUnreadablePermissionRefusesTheRoleSession`) +
   `internal/roles/roles_test.go` (`TestPermissionIsStoredSortedAndOnce`) + `internal/admin/roles_test.go`
   (`TestRolesPageShowsThePermission`) + 통합 `tests/integration/roles_sc6.py`.
+
+### 시나리오 7: 변경 제안은 사람이 승인해야 제안 그대로 반영된다
+- **사전 조건**: 내용 1판만 있는 역할, 주 배포의 실 PocketAide(요청 주인 e2e-primary, 자동 응답 없음)
+- **실행 단계**: 소유자가 새 버전을 제안 → PocketAide 의 대기 요청을 승인 → `role_get` 폴링 → 다음 버전을 제안 →
+  거절 → 관리 화면과 `role_get`
+- **기대 결과**: 제안은 `pending`·기준 1로 돌아오고 그 자리에서는 바뀌지 않는다. 요청 본문에 전후 차이가 있다.
+  승인 뒤 2판이 제안한 내용 그대로 현재 버전이 된다. 거절한 제안은 관리 화면에서 `rejected`이고 내용은 2판 그대로다
+- **검증 AC**: AC7
+- **자동화**: Go 단위 `internal/server/role_changes_test.go` (`TestVersionProposalIsAskedAndLeftPending`,
+  `TestAutoApprovedProposalIsRefused`, `TestPermissionProposals`, `TestProposalRefusals`) +
+  `internal/roles/changes_test.go` (`TestChangeIsCheckedBeforeAnyoneIsAsked`, `TestNarrows`,
+  `TestApprovedChangeIsClaimedAppliedAndSettled`, `TestChangeWhoseBaseMovedFails`) + 통합 `tests/integration/roles_sc7.py`.

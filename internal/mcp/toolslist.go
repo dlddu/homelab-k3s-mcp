@@ -1033,6 +1033,30 @@ const toolsListJSON = `{
       }
     },
     {
+      "name": "role_change_request",
+      "description": "Propose a change to a role: a new version of its content ('kind' version, with 'content') or a new permission ('kind' permission, with 'tools' and 'grades' — the whole permission, not a difference). The proposal is frozen as sent, against the role's newest version or permission revision. A permission that opens nothing the current one does not — no new tool, no higher grade — is applied at once and the owner is told. Anything else goes to the owner for approval in PocketAide and the tool returns at once with 'status' pending; once a human approves, the server applies exactly what was proposed, and if another change was saved to the same role in between, the proposal fails instead of overwriting it. An approval given by the owner's auto-response is not accepted ('refused'). Any role may be named. Called by the owner or from a session; 'rationale' is what the approver reads.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "role": {"type": "string", "minLength": 1, "description": "Role to change."},
+          "kind": {"type": "string", "enum": ["version", "permission"], "description": "What to change."},
+          "content": {"type": "string", "minLength": 1, "maxLength": 8000, "description": "kind version: the whole new content."},
+          "tools": {"type": "array", "items": {"type": "string"}, "description": "kind permission: every tool the role may call."},
+          "grades": {"type": "object", "additionalProperties": {"type": "integer", "enum": [0, 1]}, "description": "kind permission: grade per work type; a work type left out is at 0."},
+          "rationale": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "Why, for the approver."}
+        },
+        "required": ["role", "kind", "rationale"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Request Role Change",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "session_create",
       "description": "Create a new session-platform session. The control plane provisions a dedicated workload pod for it and waits until that pod's agent answers. This call waits at most about 20 seconds: when the pod is Ready by then it returns the session already 'active' with its 'pod', ready for session_write and session_read; when it is not (a cold image pull, or a pod waiting for a node to scale up), it returns isError=false with 'pending': true, a session whose state is 'starting', and a 'message'. Provisioning continues on the control plane after a pending answer, so do not call session_create again for it — poll session_list for the session's name, which appears there once it is active; until then session_list also reports the create under 'pendingCreates' with its state — 'starting', 'created' with the id, or 'failed' with the control plane's error (only then create it again); if nothing has changed within about 6 minutes, provisioning failed. 'workloadType' picks the workload and is fixed for the session's lifetime: 'shell' (the default) is an interactive PTY shell, and the agent types (for example 'claude-code', 'codex-chat', 'codex-task', 'minimax-code') run one prompt per write. The types available are the ones this deployment offers, read from the control plane on each call rather than fixed here; a type it does not offer is refused before anything is created, and the refusal lists the offered ones. 'model' applies to agent types only and defaults to the platform default. 'plugins' names the marketplace plugins the session gets, for the types that load them ('claude-code', 'codex-chat', 'codex-task', 'minimax-code'); the list is exactly what the session gets, and omitted, a session of any type starts with no plugins — the platform never picks one, so name every plugin the work needs. 'memoryMultiplier' (1, 2, 4, 8, 16 or 32) picks the memory tier of the workload container over the platform default; the control plane owns the exact request and limit a tier reserves and refuses a tier it does not offer. Omitted, the session gets its type's default tier, which the control plane sets and which is above 1 for some types. The tier applies to every workload type, is kept across snapshot/restore, and changes only through session_restore or session_recover. The deployment may run sessions above 1 on dedicated nodes, so their first pod can take longer to start. Names are not unique: calling again with the same arguments creates a second session and a second pod. A blank name, an unknown workloadType or a model on a shell session is refused without creating anything. Delete sessions you no longer need with session_delete. Requires SESSION_PLATFORM_ENDPOINT on the server.",
       "inputSchema": {

@@ -261,6 +261,13 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).roleSessionStart,
 	},
+	"role_change_request": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "records a role change proposal in docstore and asks PocketAide for its approval; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).roleChangeRequest,
+	},
 	"session_create": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,

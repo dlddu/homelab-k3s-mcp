@@ -119,6 +119,17 @@
       <button class="save">추가</button>
     </div>
   </form>{{end}}
+
+  <h2>변경 제안</h2>
+  <p class="muted">역할 세션이나 소유자가 <code>role_change_request</code>로 낸 제안입니다. 승인은 PocketAide에서 하고, 승인되면 서버가 제안 그대로 반영합니다. 권한을 줄이는 제안은 승인 없이 바로 반영됩니다. 최근 {{len .Changes}}건.</p>
+  {{range .Changes}}
+  <section class="card">
+    <div class="id">#{{.ID}} · {{.Role}} · {{if eq .Kind "version"}}내용 새 버전{{else}}권한{{end}} · <strong>{{.Status}}</strong></div>
+    <div class="facts">{{when .ProposedAt}} · {{.ProposedBy}}{{with .ApprovalID}} · 승인 요청 {{.}}{{end}}<br>이유: {{.Reason}}{{with .StatusNote}}<br>{{.}}{{end}}</div>
+    {{if eq .Kind "permission"}}<div class="facts">도구: {{range $i, $t := .Tools}}{{if $i}}, {{end}}{{$t}}{{else}}없음{{end}}{{range $w, $g := .Grades}} · {{$w}} 등급 {{$g}}{{end}}</div>
+    {{else}}<details><summary>제안한 내용</summary><pre>{{.Content}}</pre></details>{{end}}
+  </section>
+  {{else}}<p class="muted">아직 변경 제안이 없습니다.</p>{{end}}
 </main>
 </body>
 </html>
