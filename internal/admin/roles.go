@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/dlddu/homelab-k3s-mcp/internal/roles"
 	"github.com/dlddu/homelab-k3s-mcp/internal/tenancy"
@@ -27,6 +29,8 @@ type Roles interface {
 	SetCurrent(ctx context.Context, role string, version int64) error
 	SaveWorkType(ctx context.Context, w roles.WorkType) error
 	RemoveWorkType(ctx context.Context, name string) error
+	Permissions(ctx context.Context) ([]roles.Permission, error)
+	SavePermission(ctx context.Context, p roles.Permission, base int64) error
 }
 
 // A character of role content is up to 12 bytes of form body.
@@ -48,6 +52,23 @@ type roleRow struct {
 	Draft     bool
 	DraftNote string
 	Removable bool
+
+	// Permission is the newest one, Revision 0 before the first.
+	Permission roles.Permission
+	Tools      []toolChoice
+	Grades     []workGrade
+}
+
+// toolChoice is one box of a role's permission form.
+type toolChoice struct {
+	roles.Tool
+	Checked bool
+}
+
+// workGrade is one work type routed to the role, with its grade.
+type workGrade struct {
+	Name  string
+	Grade int
 }
 
 type rolesView struct {
@@ -65,6 +86,10 @@ func (h *handler) loadRoles(ctx context.Context) (rolesView, error) {
 		return v, err
 	}
 	versions, err := h.roles.Versions(ctx)
+	if err != nil {
+		return v, err
+	}
+	permissions, err := h.roles.Permissions(ctx)
 	if err != nil {
 		return v, err
 	}
@@ -90,7 +115,20 @@ func (h *handler) loadRoles(ctx context.Context) (rolesView, error) {
 			}
 			row.Text = current.Content
 		}
-		row.Removable = len(row.Versions) == 0 && !routed[r.Name]
+		for _, p := range permissions {
+			if p.Role == r.Name {
+				row.Permission = p
+			}
+		}
+		for _, t := range h.tools {
+			row.Tools = append(row.Tools, toolChoice{Tool: t, Checked: slices.Contains(row.Permission.Tools, t.Name)})
+		}
+		for _, w := range v.WorkTypes {
+			if w.Role == r.Name {
+				row.Grades = append(row.Grades, workGrade{Name: w.Name, Grade: row.Permission.Grade(w.Name)})
+			}
+		}
+		row.Removable = len(row.Versions) == 0 && row.Permission.Revision == 0 && !routed[r.Name]
 		v.Roles = append(v.Roles, row)
 	}
 	return v, nil
@@ -167,6 +205,27 @@ func (h *handler) roleRoutes(mux *http.ServeMux) {
 			return tenancy.Invalid("버전은 숫자입니다")
 		}
 		return h.roles.SetCurrent(ctx, f.Get("role"), version)
+	})
+	change("/roles/permissions", "permission-saved", func(ctx context.Context, f url.Values, by string) error {
+		base, err := strconv.ParseInt(f.Get("base"), 10, 64)
+		if err != nil {
+			return tenancy.Invalid("어느 권한에서 고친 것인지 알 수 없습니다. 화면을 다시 열어 주세요")
+		}
+		grades := map[string]int{}
+		for key, values := range f {
+			workType, ok := strings.CutPrefix(key, "grade:")
+			if !ok || len(values) != 1 {
+				continue
+			}
+			grade, err := strconv.Atoi(values[0])
+			if err != nil {
+				return tenancy.Invalid("등급은 숫자입니다")
+			}
+			grades[workType] = grade
+		}
+		return h.roles.SavePermission(ctx, roles.Permission{
+			Role: f.Get("role"), Tools: f["tool"], Grades: grades, Note: f.Get("note"), CreatedBy: by,
+		}, base)
 	})
 	change("/work-types", "work-type-saved", func(ctx context.Context, f url.Values, _ string) error {
 		return h.roles.SaveWorkType(ctx, roles.WorkType{Name: f.Get("name"), Role: f.Get("role"), Description: f.Get("description")})

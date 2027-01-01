@@ -953,7 +953,7 @@ const toolsListJSON = `{
     },
     {
       "name": "role_get",
-      "description": "Read a role: what it is responsible for and what it always has to know. Called from a session started with role_session_start it takes no arguments and returns that session's own role at the version it was started with, plus its work type; another role or version is refused, and so is a session that has no role. Called by the owner it lists the roles and the work types routed to them, or with 'role' returns that role's content — the current version, or 'version'. Roles are changed on the homelab-k3s-mcp admin page, not through a tool.",
+      "description": "Read a role: what it is responsible for and what it always has to know. Called from a session started with role_session_start it takes no arguments and returns that session's own role at the version it was started with, plus its work type and 'permission' — the tools the session may call right now, its work type's grade and the permission revision (the server refuses every other tool, and a change of permission reaches a running session at once); another role or version is refused, and so is a session that has no role. Called by the owner it lists the roles and the work types routed to them, or with 'role' returns that role's content — the current version, or 'version'. Roles are changed on the homelab-k3s-mcp admin page, not through a tool.",
       "inputSchema": {
         "type": "object",
         "properties": {

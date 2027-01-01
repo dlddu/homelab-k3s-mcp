@@ -40,6 +40,13 @@ def create_role(admin: str, role: str, content: str) -> None:
     change(admin, "/work-types", name=role, role=role, description="e2e")
 
 
+def set_permission(admin: str, role: str, base: int, tools: list[str], grades: dict[str, int]) -> httpx.Response:
+    """권한 폼 제출. 도구는 같은 이름(tool)으로 여러 번 간다."""
+    form: dict[str, str | list[str]] = {"role": role, "base": str(base), "note": "e2e", "tool": tools}
+    form.update({f"grade:{work}": str(grade) for work, grade in grades.items()})
+    return httpx.post(admin + "/roles/permissions", data=form, timeout=60, follow_redirects=False)
+
+
 def roles_page(admin: str) -> str:
     response = httpx.get(admin + "/roles", timeout=60)
     assert response.status_code == 200, response.text[:2000]

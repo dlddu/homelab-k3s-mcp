@@ -60,6 +60,13 @@ func (f *fakeRoles) SaveWorkType(_ context.Context, w roles.WorkType) error {
 func (f *fakeRoles) RemoveWorkType(_ context.Context, name string) error {
 	return f.record("unwork %s", name)
 }
+func (f *fakeRoles) Permissions(context.Context) ([]roles.Permission, error) {
+	return []roles.Permission{{Role: "chief", Revision: 3, Tools: []string{"session_list"}, Grades: map[string]int{"triage": 1},
+		CreatedBy: "silas", CreatedAt: time.Unix(0, 0)}}, nil
+}
+func (f *fakeRoles) SavePermission(_ context.Context, p roles.Permission, base int64) error {
+	return f.record("permission %s after %d by %s: %v %v (%s)", p.Role, base, p.CreatedBy, p.Tools, p.Grades, p.Note)
+}
 
 func get(h http.Handler, path string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
@@ -68,7 +75,7 @@ func get(h http.Handler, path string) *httptest.ResponseRecorder {
 }
 
 func TestRolesPageShowsVersionsAndEscapesContent(t *testing.T) {
-	rec := get(Handler(&fakeRegistry{}, fakeUsage{}, &fakeRoles{}), "/roles")
+	rec := get(Handler(&fakeRegistry{}, fakeUsage{}, &fakeRoles{}, nil), "/roles")
 	body := rec.Body.String()
 	for _, want := range []string{
 		"현재 버전 1", "버전 2개", "보고 추가", "이 버전으로 되돌리기", "첫 지침", `name="base" value="2"`,
@@ -95,17 +102,19 @@ func TestRoleChangesReachTheStore(t *testing.T) {
 		"/roles/current":     "current chief 1",
 		"/work-types":        "work triage chief 분류",
 		"/work-types/delete": "unwork triage",
+		"/roles/permissions": "permission chief after 2 by silas: [db_query session_list] map[triage:1] (이유)",
 	} {
 		store := &fakeRoles{}
 		form := url.Values{"name": {"triage"}, "title": {"비서실장"}, "role": {"chief"}, "base": {"2"}, "version": {"1"},
-			"content": {"새 지침"}, "note": {"이유"}, "description": {"분류"}}
-		rec := post(Handler(&fakeRegistry{}, fakeUsage{}, store), path, form, map[string]string{"Remote-User": "silas"})
+			"content": {"새 지침"}, "note": {"이유"}, "description": {"분류"},
+			"tool": {"db_query", "session_list"}, "grade:triage": {"1"}}
+		rec := post(Handler(&fakeRegistry{}, fakeUsage{}, store, nil), path, form, map[string]string{"Remote-User": "silas"})
 		if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/roles?done=") ||
 			len(store.calls) != 1 || store.calls[0] != want {
 			t.Errorf("%s: status %d, calls %q, want %q", path, rec.Code, store.calls, want)
 		}
 		foreign := &fakeRoles{}
-		rec = post(Handler(&fakeRegistry{}, fakeUsage{}, foreign), path, form, map[string]string{"Sec-Fetch-Site": "cross-site"})
+		rec = post(Handler(&fakeRegistry{}, fakeUsage{}, foreign, nil), path, form, map[string]string{"Sec-Fetch-Site": "cross-site"})
 		if rec.Code != http.StatusForbidden || len(foreign.calls) != 0 {
 			t.Errorf("%s from another site: status %d, calls %q", path, rec.Code, foreign.calls)
 		}
@@ -114,7 +123,7 @@ func TestRoleChangesReachTheStore(t *testing.T) {
 
 func TestRefusedEditKeepsWhatWasTypedAndItsBase(t *testing.T) {
 	store := &fakeRoles{err: tenancy.Invalid("그사이 다른 변경이 저장됐습니다")}
-	rec := post(Handler(&fakeRegistry{}, fakeUsage{}, store), "/roles/versions",
+	rec := post(Handler(&fakeRegistry{}, fakeUsage{}, store, nil), "/roles/versions",
 		url.Values{"role": {"chief"}, "base": {"1"}, "content": {"길게 쓴 초안"}, "note": {"내 이유"}}, nil)
 	body := rec.Body.String()
 	if rec.Code != http.StatusUnprocessableEntity {
@@ -130,7 +139,7 @@ func TestRefusedEditKeepsWhatWasTypedAndItsBase(t *testing.T) {
 func TestLongestRoleContentFitsTheForm(t *testing.T) {
 	store := &fakeRoles{}
 	content := strings.Repeat("\U0001F600", roles.MaxContent)
-	rec := post(Handler(&fakeRegistry{}, fakeUsage{}, store), "/roles/versions",
+	rec := post(Handler(&fakeRegistry{}, fakeUsage{}, store, nil), "/roles/versions",
 		url.Values{"role": {"chief"}, "base": {"2"}, "content": {content}}, nil)
 	if rec.Code != http.StatusSeeOther {
 		t.Errorf("status = %d", rec.Code)
@@ -138,7 +147,7 @@ func TestLongestRoleContentFitsTheForm(t *testing.T) {
 }
 
 func TestOneVersionIsServedAsPlainText(t *testing.T) {
-	h := Handler(&fakeRegistry{}, fakeUsage{}, &fakeRoles{})
+	h := Handler(&fakeRegistry{}, fakeUsage{}, &fakeRoles{}, nil)
 	rec := get(h, "/roles/version?role=chief&version=1")
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/plain; charset=utf-8" ||
 		rec.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(rec.Body.String(), "첫 지침") {
@@ -155,9 +164,28 @@ func TestOneVersionIsServedAsPlainText(t *testing.T) {
 }
 
 func TestFailedRoleChangeSaysWhy(t *testing.T) {
-	rec := post(Handler(&fakeRegistry{}, fakeUsage{}, &fakeRoles{err: errors.New("docstore is down")}), "/roles",
+	rec := post(Handler(&fakeRegistry{}, fakeUsage{}, &fakeRoles{err: errors.New("docstore is down")}, nil), "/roles",
 		url.Values{"name": {"x"}, "title": {"x"}}, nil)
 	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "docstore is down") {
 		t.Errorf("status %d", rec.Code)
+	}
+}
+
+// prd-roles AC6: the page shows a role's newest permission as the form opens
+// it, boxes ticked and grades chosen.
+func TestRolesPageShowsThePermission(t *testing.T) {
+	tools := []roles.Tool{{Name: "db_query", ReadOnly: true}, {Name: "session_list", ReadOnly: true}, {Name: "session_write"}}
+	body := get(Handler(&fakeRegistry{}, fakeUsage{}, &fakeRoles{}, tools), "/roles").Body.String()
+	for _, want := range []string{
+		`action="/roles/permissions"`, `name="base" value="3"`, "3번째",
+		`value="session_list" checked`, `value="db_query">`, `value="session_write">`,
+		`<select name="grade:triage">`, `<option value="1" selected>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Count(body, "아직 없음") != 1 {
+		t.Error("the role without a permission is not marked")
 	}
 }
