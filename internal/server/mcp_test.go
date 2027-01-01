@@ -113,10 +113,9 @@ func TestToolsListIncludesAllTools(t *testing.T) {
 		"opensearch_search", "opensearch_document_put", "opensearch_document_delete",
 		"db_query", "db_exec",
 		"session_create", "session_list", "session_read", "session_write",
-		"session_tool_approvals", "session_tool_approval_decide", "session_delete",
-		"session_recover", "session_archive", "session_restore", "session_github_credentials_install",
-		"pocket_aide_notification_send", "pocket_aide_chat_presence_get",
-		"pocket_aide_chat_diagnostics_get", "drop_token_issue",
+		"session_delete",
+		"session_recover", "session_archive", "session_restore",
+		"pocket_aide_notification_send", "drop_token_issue",
 		"role_get", "role_session_start",
 	}
 	if len(tools) != len(want) {

@@ -20,7 +20,6 @@ CALLS = {
 }
 
 async def test_docstore_tenancy_ac2_unassigned_is_refused(url, admin) -> None:
-    """AC: docstore-tenancy/AC2 — every tool refuses, the identity shows up as waiting, other tools keep working."""
     identity = identity_of(KEY_UNASSIGNED)
     change(admin, "/identities/delete", identity=identity)
     assert identity not in page(admin)

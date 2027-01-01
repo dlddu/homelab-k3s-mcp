@@ -114,8 +114,7 @@
   도메인 기능을 다룬다. 같은 `kubectl exec`을 쓰더라도 목적이 앱 상태 조작이면 V5다.
 - **관련 도구**: `dear_baby_reset_user`, `session_create`, `session_list`, `session_read`,
   `session_write`, `session_delete`, `session_recover`, `session_archive`, `session_restore`,
-  `session_github_credentials_install`,
-  `pocket_aide_notification_send`, `pocket_aide_chat_presence_get`,
+  `pocket_aide_notification_send`,
   `drop_token_issue`
 
 ### V6: 서버 운영 통계
@@ -166,6 +165,7 @@
 
 | 시점 | 변경 내용 |
 |------|-----------|
+| 2027-01-01 | V5 관련 도구에서 `session_github_credentials_install`·`pocket_aide_chat_presence_get` 제외 — `session_tool_approvals`·`session_tool_approval_decide`·`pocket_aide_chat_diagnostics_get` 과 함께 세션 플랫폼의 매니저 사이드카로 옮겼다(session-platform AC-J10, 소유자 결정). 가치의 내용은 바뀌지 않는다. |
 | 2026-11-01 | V5·V2 관련 도구에 `drop_token_issue` 추가, V2 측정 목표에 drop 토큰 수명 추가 — 클러스터 안의 파일 공유 서비스 drop 의 서비스 계정 교환을 도구로 연다. 새 가치 추가 없음 — 앱 기능의 도구화(V5)·단명 자격증명(V2)·기본값 안전(V3, 파일 내용이 도구를 지나지 않음·미설정 거부)의 구현체다. |
 | 2026-06-19 | 가치 문서 최초 생성. 소유자 지정(홈랩 운영자), V1~V3 정의. |
 | 2026-07-02 | V4(운영 지식의 축적·검색) 추가 — OpenSearch Serverless `kubernetes-docs` 연동 도구 3종의 근거 가치. |
