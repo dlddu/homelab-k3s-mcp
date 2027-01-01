@@ -65,7 +65,7 @@ func rolesApp(store *fakeRoles, opts ...mcp.Option) (http.Handler, *fakeSessionP
 	platform := &fakeSessionPlatform{}
 	platform.createResponse = func(req sessionplatform.CreateRequest) (*sessionplatform.Session, error) {
 		trace = append(trace, "create "+req.Name+" "+req.WorkloadType)
-		return &sessionplatform.Session{ID: "s-1", Name: req.Name, WorkloadType: req.WorkloadType, State: "active"}, nil
+		return &sessionplatform.Session{ID: "s-1", Name: req.Name, WorkloadType: req.WorkloadType, State: "active", Role: req.Role}, nil
 	}
 	platform.writeResponse = func(id, payload string) (*sessionplatform.WriteResult, error) {
 		trace = append(trace, "write "+id+" "+payload)
@@ -98,14 +98,17 @@ var startArgs = map[string]any{"workType": "incident", "name": "조사", "worklo
 
 func TestRoleSessionIsBoundBeforeItsFirstPrompt(t *testing.T) {
 	store := &fakeRoles{}
-	app, _ := rolesApp(store)
+	app, platform := rolesApp(store)
 	body := callTool(t, as(tenancy.JWT("me"), "", app), 1, "role_session_start", startArgs)
 	want := []string{"create 조사 codex-task", "bind s-1 ops incident by jwt:me", "write s-1 시작"}
 	if !slices.Equal(*store.trace, want) {
 		t.Fatalf("trace = %q, want %q", *store.trace, want)
 	}
+	if len(platform.createCalls) != 1 || !platform.createCalls[0].Role {
+		t.Errorf("the session was not created as a role session: %+v", platform.createCalls)
+	}
 	sc := at(t, body, "result", "structuredContent")
-	if at(t, sc, "session", "id") != "s-1" || at(t, sc, "role") != "ops" || at(t, sc, "version") != float64(2) ||
+	if at(t, sc, "session", "id") != "s-1" || at(t, sc, "session", "role") != true || at(t, sc, "role") != "ops" || at(t, sc, "version") != float64(2) ||
 		at(t, sc, "prompt", "sent") != true || at(t, sc, "prompt", "ticket") != "t-1" {
 		t.Errorf("structuredContent = %v", sc)
 	}
