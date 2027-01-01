@@ -19,12 +19,15 @@
 
 ## 테스트 시나리오
 
-### 시나리오 1: shell·claude-code 입력 주입
-- **사전 조건**: `active` shell 세션 1개, `active` claude-code 세션 1개
-- **실행 단계**: shell 세션에 명령을 write → `session_read`로 출력 확인. claude-code
-  세션에 프롬프트를 write → 반환 시각 측정 후 read로 응답 누적 확인
-- **기대 결과**: shell은 명령 출력이 누적 출력에 나타난다. claude-code write는 실행 완료를
-  기다리지 않고 즉시 반환하며, 이후 read에서 응답 텍스트가 누적된다. `turnKey`를 주면 그대로
+### 시나리오 1: 워크로드 타입별 입력 주입
+- **사전 조건**: `active` shell 세션 1개, `active` 에이전트 타입 세션 1개(`claude-code`·
+  `codex-chat`·`codex-task`·`minimax-code` 중 하나)
+- **실행 단계**: shell 세션에 명령을 write → `session_read`로 출력 확인. 에이전트 타입
+  세션에 프롬프트를 write → 반환 시각 측정 후 read로 응답 누적 확인. 같은 세션에 프롬프트를
+  하나 더 write → 두 번째 프롬프트가 첫 번째 뒤에 돔을 확인
+- **기대 결과**: shell은 명령 출력이 누적 출력에 나타난다. 에이전트 타입의 write는 실행 완료를
+  기다리지 않고 즉시 반환하며, 이후 read에서 응답 텍스트가 누적된다. 프롬프트는 한 번에 하나씩,
+  쓴 순서대로 돈다. `turnKey`를 주면 그대로
   제어면에 실리고, 키를 받은 write는 `turn_key`를 되돌려 준다. 형식(1~128자의 영문자·숫자·`_`·`-`)
   에 맞지 않는 키 — 공백이 든 키·빈 문자열·숫자 — 는 제어면에 가지 않고 `-32602`로 거절된다.
 - **검증 AC**: AC1
