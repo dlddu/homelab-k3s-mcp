@@ -12,7 +12,8 @@ session-platform 세션의 워크로드에 입력을 주입하는 도구.
 ## 도구 개요
 - 입력: `id`(필수 — 세션 id), `payload`(필수 — 주입할 입력), `toolApprovals`(선택 —
   `claude-code` 턴의 도구 호출을 세션 소유자의 결정에 건다, 생략 시 걸지 않는다, AC6),
-  `turnKey`(선택 — 이 write가 만드는 턴에 호출자가 붙이는 이름, AC1)
+  `turnKey`(선택 — 이 write가 만드는 턴에 호출자가 붙이는 이름, AC1 — 1~128자의 영문자·숫자·`_`·`-`
+  만 받는다(`^[A-Za-z0-9_-]{1,128}$`), 그 밖의 형식은 제어면에 보내기 전에 `-32602`로 거절한다)
 - 동작: 제어면에 write를 요청한다. 워크로드 타입에 따라 의미가 다르다 — `shell`은 PTY
   stdin 주입(명령·키 입력), `claude-code`는 프롬프트 1회 실행을 큐에 넣는다. 두 타입 모두
   **비블로킹**으로 반환하므로, 실행 결과는 이후 `session_read`로 회수한다.
@@ -37,7 +38,9 @@ session-platform 세션의 워크로드에 입력을 주입하는 도구.
   실행되고, `claude-code`는 프롬프트 1회 실행이 큐에 적재된다. 호출은 실행 완료를 기다리지
   않고 반환하며, 산출물은 `session_read`의 누적 출력으로 관측된다. `turnKey`를 주면 그대로 제어면에
   싣고, 같은 키를 다시 썼을 때 턴을 하나만 만드는 일은 세션이 한다(session-platform
-  `docs/test/state-api.md` AC-C3). 형식에 맞지 않는 키는 제어면에 보내기 전에 `-32602`로 거부한다.
+  `docs/test/state-api.md` AC-C3). `turnKey`는 1~128자의 영문자·숫자·`_`·`-`(`^[A-Za-z0-9_-]{1,128}$`)
+  만 받는다 — 공백이 든 키·빈 문자열·숫자처럼 문자열이 아닌 값은 형식에 맞지 않는 키라 제어면에
+  보내기 전에 `-32602`로 거부한다(요청 자체가 나가지 않는다).
 - **달성 가치**: V5
 - **검증 방법**: shell 세션에 명령을 write한 뒤 read로 그 명령의 출력이 누적 출력에
   나타남을 확인한다. claude-code 세션에 프롬프트를 write하면 즉시 반환되고, 이후 read에서
@@ -83,8 +86,9 @@ session-platform 세션의 워크로드에 입력을 주입하는 도구.
 - **설명**: `toolApprovals`(선택)는 그 write 가 큐에 넣는 **`claude-code` 한 턴**의 도구 호출을 **세션
   소유자의 결정**에 거는 선택이고, 제어면의 `POST /api/v1/sessions/{id}/write` 본문에 `payload` 옆에
   실린다(session-platform `docs/prd/claude-code-workload.md` AC-E2 「턴 중 도구 승인」). `true`면 그 턴은
-  정책이 허용하는 호출마다 멈춰 소유자의 승인·거절을 기다리고, 기다리는 호출은 `session_tool_approvals`로
-  읽고 `session_tool_approval_decide`로 결정한다(`prd-session-tool-approvals`). 그 턴에만 적용된다 —
+  정책이 허용하는 호출마다 멈춰 소유자의 승인·거절을 기다리고, 기다리는 호출을
+  읽고 결정하는 도구는 이 서버에 없다 — 채팅 매니저 세션이 `platform` MCP 의 `session_tool_approvals`·
+  `session_tool_approval_decide`로 한다(session-platform `docs/prd/codex-workload.md` AC-J10). 그 턴에만 적용된다 —
   선택 없는 다음 write 는 다시 플랫폼의 방식으로 돈다. **정책을 넓히지 않는다**: 정책이 거부하는 호출은
   사람에게 가지 않고 그대로 거부된다. 생략·`false`·`null`은 모두 요청 본문에 필드가 없는 같은 요청이다.
   타입별 허용(`claude-code` 밖 타입의 거부)은 이 서버가 갖지 않고 제어면이 판정하며, 그 400은 AC4 의 다른

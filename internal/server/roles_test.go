@@ -22,6 +22,18 @@ type fakeRoles struct {
 	bindings map[string]roles.Binding
 	bindErr  error
 	trace    *[]string
+	// permission is ops's newest permission; nil means none was written.
+	permission *roles.Permission
+	permErr    error
+	// bindingReads counts BindingOf calls.
+	bindingReads int
+}
+
+func (f *fakeRoles) CurrentPermission(_ context.Context, role string) (roles.Permission, bool, error) {
+	if f.permErr != nil || f.permission == nil || role != f.permission.Role {
+		return roles.Permission{}, false, f.permErr
+	}
+	return *f.permission, true, nil
 }
 
 func (f *fakeRoles) Roles(context.Context) ([]roles.Role, error) {
@@ -52,6 +64,7 @@ func (f *fakeRoles) Bind(_ context.Context, b roles.Binding) error {
 	return f.bindErr
 }
 func (f *fakeRoles) BindingOf(_ context.Context, session string) (roles.Binding, error) {
+	f.bindingReads++
 	b, ok := f.bindings[session]
 	if !ok {
 		return roles.Binding{}, roles.ErrNoBinding
@@ -65,7 +78,7 @@ func rolesApp(store *fakeRoles, opts ...mcp.Option) (http.Handler, *fakeSessionP
 	platform := &fakeSessionPlatform{}
 	platform.createResponse = func(req sessionplatform.CreateRequest) (*sessionplatform.Session, error) {
 		trace = append(trace, "create "+req.Name+" "+req.WorkloadType)
-		return &sessionplatform.Session{ID: "s-1", Name: req.Name, WorkloadType: req.WorkloadType, State: "active"}, nil
+		return &sessionplatform.Session{ID: "s-1", Name: req.Name, WorkloadType: req.WorkloadType, State: "active", Role: req.Role}, nil
 	}
 	platform.writeResponse = func(id, payload string) (*sessionplatform.WriteResult, error) {
 		trace = append(trace, "write "+id+" "+payload)
@@ -98,14 +111,17 @@ var startArgs = map[string]any{"workType": "incident", "name": "조사", "worklo
 
 func TestRoleSessionIsBoundBeforeItsFirstPrompt(t *testing.T) {
 	store := &fakeRoles{}
-	app, _ := rolesApp(store)
+	app, platform := rolesApp(store)
 	body := callTool(t, as(tenancy.JWT("me"), "", app), 1, "role_session_start", startArgs)
 	want := []string{"create 조사 codex-task", "bind s-1 ops incident by jwt:me", "write s-1 시작"}
 	if !slices.Equal(*store.trace, want) {
 		t.Fatalf("trace = %q, want %q", *store.trace, want)
 	}
+	if len(platform.createCalls) != 1 || !platform.createCalls[0].Role {
+		t.Errorf("the session was not created as a role session: %+v", platform.createCalls)
+	}
 	sc := at(t, body, "result", "structuredContent")
-	if at(t, sc, "session", "id") != "s-1" || at(t, sc, "role") != "ops" || at(t, sc, "version") != float64(2) ||
+	if at(t, sc, "session", "id") != "s-1" || at(t, sc, "session", "role") != true || at(t, sc, "role") != "ops" || at(t, sc, "version") != float64(2) ||
 		at(t, sc, "prompt", "sent") != true || at(t, sc, "prompt", "ticket") != "t-1" {
 		t.Errorf("structuredContent = %v", sc)
 	}
@@ -164,19 +180,27 @@ func TestPendingRoleSessionIsStillBoundAndReported(t *testing.T) {
 }
 
 func TestRoleSessionsAreStartedByTheOwnerForKnownWork(t *testing.T) {
-	bound := map[string]roles.Binding{"s-9": {Session: "s-9", Role: "ops", Version: 1}}
+	bound := map[string]roles.Binding{"s-9": {Session: "s-9", Role: "ops", Version: 1, WorkType: "incident"}, "s-10": {Session: "s-10", Role: "ops", Version: 1, WorkType: "incident"}}
 	for name, tc := range map[string]struct {
 		caller   tenancy.Identity
 		session  string
 		workType string
 		want     string
 	}{
-		"role session": {tenancy.APIKey("k", "1"), "s-9", "incident", "only the owner"},
-		"bare API key": {tenancy.APIKey("k", "1"), "", "incident", "names no session"},
-		"workflow":     {tenancy.GitHubOIDC("o/r/w"), "s-9", "incident", "neither"},
-		"unknown work": {tenancy.JWT("me"), "", "gardening", "no work type"},
+		"role session":                {tenancy.APIKey("k", "1"), "s-9", "incident", "only the owner"},
+		"role session, not permitted": {tenancy.APIKey("k", "1"), "s-10", "incident", "no permission written"},
+		"bare API key":                {tenancy.APIKey("k", "1"), "", "incident", "names no session"},
+		"workflow":                    {tenancy.GitHubOIDC("o/r/w"), "s-9", "incident", "neither"},
+		"unknown work":                {tenancy.JWT("me"), "", "gardening", "no work type"},
 	} {
-		app, platform := rolesApp(&fakeRoles{bindings: bound})
+		// s-9's role may call role_session_start, so the tool's own owner
+		// check is what refuses it; s-10's role may call nothing.
+		permitted := &roles.Permission{Role: "ops", Revision: 1, Tools: []string{"role_session_start"}, Grades: map[string]int{"incident": 1}}
+		store := &fakeRoles{bindings: bound, permission: permitted}
+		if tc.session == "s-10" {
+			store.permission = nil
+		}
+		app, platform := rolesApp(store)
 		args := map[string]any{"workType": tc.workType, "name": "n", "workloadType": "codex-task"}
 		body := callTool(t, as(tc.caller, tc.session, app), 1, "role_session_start", args)
 		if at(t, body, "result", "isError") != true || !strings.Contains(resultText(t, body), tc.want) || len(platform.createCalls) != 0 {

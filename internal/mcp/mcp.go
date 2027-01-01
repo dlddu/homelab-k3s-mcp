@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dlddu/homelab-k3s-mcp/internal/approvalgate"
@@ -55,6 +56,9 @@ type Handler struct {
 	drop            drop.Service
 	// roles is nil on a deployment that keeps none.
 	roles RoleStore
+	// roleBindings caches roles.Binding by session id; see bindingOf. A
+	// pointer, because invoke hands each handler a copy of the Handler.
+	roleBindings *sync.Map
 
 	// gate is never nil — an unconfigured deployment gets a gate that refuses.
 	gate approvalgate.Gate
@@ -384,9 +388,9 @@ func (h *Handler) dispatch(ctx context.Context, method string, params json.RawMe
 	case "initialize":
 		return initializeResult(), nil
 	case "tools/list":
-		return toolsList(ctx), nil
+		return toolsList(h.withRoleScope(ctx)), nil
 	case "tools/call":
-		return h.toolsCall(ctx, params)
+		return h.toolsCall(h.withRoleScope(ctx), params)
 	case "ping":
 		return map[string]any{}, nil
 	default:
@@ -435,6 +439,9 @@ func (h *Handler) toolsCall(ctx context.Context, params json.RawMessage) (result
 
 	if !toolscope.Allows(ctx, name) {
 		return nil, errf(-32602, "unknown tool: %s", name)
+	}
+	if refusal := roleRefusal(ctx, name); refusal != "" {
+		return toolText(refusal, true), nil
 	}
 
 	args := params
@@ -887,6 +894,9 @@ func sessionFields(s sessionplatform.Session) map[string]any {
 	if s.MemoryMultiplier > 1 {
 		fields["memoryMultiplier"] = s.MemoryMultiplier
 	}
+	if s.Role {
+		fields["role"] = true
+	}
 	return fields
 }
 
@@ -1023,80 +1033,6 @@ func (h *Handler) sessionWrite(ctx context.Context, raw json.RawMessage) (any, *
 	}
 	if result.Replayed {
 		fields["replayed"] = true
-	}
-	return successResult(fields), nil
-}
-
-// sessionGitHubCredentialsInstall has a claude-code or codex-task session's own
-// pod issue a short-lived GitHub token and install it for its git and gh
-// (session-platform AC-E10). The token is issued by that pod's K3s MCP sidecar
-// and written in that pod; neither this server's caller nor this server sees
-// it. The arguments are github_app_installation_token's, parsed the same way.
-func (h *Handler) sessionGitHubCredentialsInstall(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
-	obj, ok := decodeObject(raw)
-	if !ok {
-		return nil, errf(-32602, "arguments must be an object")
-	}
-	id := optionalString(obj, "id")
-	if id == nil {
-		return nil, errf(-32602, "id is required")
-	}
-	var req sessionplatform.GitHubCredentialsRequest
-	if rv, present := obj["repositories"]; present && rv != nil {
-		arr, ok := rv.([]any)
-		if !ok {
-			return nil, errf(-32602, "repositories must be an array of strings")
-		}
-		for _, item := range arr {
-			s, ok := item.(string)
-			if !ok {
-				return nil, errf(-32602, "repositories must be an array of strings")
-			}
-			req.Repositories = append(req.Repositories, s)
-		}
-	}
-	if pv, present := obj["permissions"]; present && pv != nil {
-		m, ok := pv.(map[string]any)
-		if !ok {
-			return nil, errf(-32602, "permissions must be an object")
-		}
-		req.Permissions = make(map[string]string, len(m))
-		for name, level := range m {
-			s, ok := level.(string)
-			if !ok {
-				return nil, errf(-32602, "permissions must map each name to a string level")
-			}
-			req.Permissions[name] = s
-		}
-	}
-
-	// Like session_write, an archived session is not restored here: the
-	// restore can outlast the edge's idle timeout.
-	sess, err := h.sessionPlatform.GetSession(ctx, *id)
-	if err != nil {
-		return toolError(ctx, err), nil
-	}
-	if sess.State == "snapshot" {
-		return toolText(fmt.Sprintf("session %q is archived (state 'snapshot'): session_github_credentials_install "+
-			"does not restore it. Call session_restore with this id first, then wait until session_list reports the "+
-			"session 'active' and install again. Nothing was sent to the session.", *id), true), nil
-	}
-
-	result, err := h.sessionPlatform.InstallGitHubCredentials(ctx, *id, req)
-	if err != nil {
-		return toolError(ctx, err), nil
-	}
-	fields := map[string]any{
-		"path":    result.Path,
-		"session": sessionFields(result.Session),
-		"files":   result.Files,
-	}
-	for key, value := range map[string]string{
-		"expiresAt": result.ExpiresAt, "repositorySelection": result.RepositorySelection, "permissions": result.Permissions,
-	} {
-		if value != "" {
-			fields[key] = value
-		}
 	}
 	return successResult(fields), nil
 }

@@ -345,36 +345,22 @@ type fakeSessionPlatform struct {
 	recoverCalls []string
 	recoverOpts  []sessionplatform.RestoreOptions
 	archiveCalls []string
-	githubCalls  []githubCredentialsCall
 	restoreCalls []string
 	restoreOpts  []sessionplatform.RestoreOptions
 	getCalls     []string
 	listCalls    int
 	readCalls    []readCall
 	writeCalls   []writeCall
-	approvalList []string
-	decideCalls  []decideCall
 
-	createResponse    func(req sessionplatform.CreateRequest) (*sessionplatform.Session, error)
-	deleteResponse    func(id string) error
-	recoverResponse   func(id string) (*sessionplatform.Session, error)
-	archiveResponse   func(id string) (*sessionplatform.Session, error)
-	githubResponse    func(id string, req sessionplatform.GitHubCredentialsRequest) (*sessionplatform.GitHubCredentialsResult, error)
-	restoreResponse   func(id string) (*sessionplatform.Session, error)
-	getResponse       func(id string) (*sessionplatform.Session, error)
-	listResponse      func() ([]sessionplatform.Session, error)
-	readResponse      func(id string, offset int64) (*sessionplatform.ReadResult, error)
-	writeResponse     func(id, payload string) (*sessionplatform.WriteResult, error)
-	approvalsResponse func(id string) (*sessionplatform.ToolApprovalPage, error)
-	decideResponse    func(id, approvalID string, decision sessionplatform.ToolApprovalDecision) error
-}
-
-// decideCall is one relayed decision, kept whole: the test asserts that the
-// three things that bind a decision to its call travel unchanged.
-type decideCall struct {
-	id         string
-	approvalID string
-	decision   sessionplatform.ToolApprovalDecision
+	createResponse  func(req sessionplatform.CreateRequest) (*sessionplatform.Session, error)
+	deleteResponse  func(id string) error
+	recoverResponse func(id string) (*sessionplatform.Session, error)
+	archiveResponse func(id string) (*sessionplatform.Session, error)
+	restoreResponse func(id string) (*sessionplatform.Session, error)
+	getResponse     func(id string) (*sessionplatform.Session, error)
+	listResponse    func() ([]sessionplatform.Session, error)
+	readResponse    func(id string, offset int64) (*sessionplatform.ReadResult, error)
+	writeResponse   func(id, payload string) (*sessionplatform.WriteResult, error)
 }
 
 func (f *fakeSessionPlatform) CreateSession(_ context.Context, req sessionplatform.CreateRequest) (*sessionplatform.Session, error) {
@@ -433,27 +419,6 @@ func (f *fakeSessionPlatform) RestoreSession(_ context.Context, id string, opts 
 
 // GetSession answers active unless a test says otherwise, so session_read and
 // session_write tests that are not about archived sessions pass its guard.
-type githubCredentialsCall struct {
-	id  string
-	req sessionplatform.GitHubCredentialsRequest
-}
-
-func (f *fakeSessionPlatform) InstallGitHubCredentials(_ context.Context, id string, req sessionplatform.GitHubCredentialsRequest) (*sessionplatform.GitHubCredentialsResult, error) {
-	f.mu.Lock()
-	f.githubCalls = append(f.githubCalls, githubCredentialsCall{id, req})
-	respond := f.githubResponse
-	f.mu.Unlock()
-	if respond != nil {
-		return respond(id, req)
-	}
-	return &sessionplatform.GitHubCredentialsResult{
-		Session:   sessionplatform.Session{ID: id, WorkloadType: "claude-code", State: "active", Pod: "session-" + id},
-		Path:      "active",
-		ExpiresAt: "2026-12-09T15:00:00Z", RepositorySelection: "selected", Permissions: "contents=write, metadata=read",
-		Files: []string{"~/.git-credentials", "~/.gitconfig", "~/.config/gh/hosts.yml", "~/.config/gh/config.yml"},
-	}, nil
-}
-
 func (f *fakeSessionPlatform) GetSession(_ context.Context, id string) (*sessionplatform.Session, error) {
 	f.mu.Lock()
 	f.getCalls = append(f.getCalls, id)
@@ -486,26 +451,6 @@ func (f *fakeSessionPlatform) ReadSession(_ context.Context, id string, read ses
 		Session: sessionplatform.Session{ID: id, State: "active"},
 		Path:    "active",
 	}, nil
-}
-
-func (f *fakeSessionPlatform) ToolApprovals(_ context.Context, id string) (*sessionplatform.ToolApprovalPage, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.approvalList = append(f.approvalList, id)
-	if f.approvalsResponse != nil {
-		return f.approvalsResponse(id)
-	}
-	return &sessionplatform.ToolApprovalPage{Epoch: "ep_1111111111111111", Approvals: []sessionplatform.PendingToolApproval{}}, nil
-}
-
-func (f *fakeSessionPlatform) DecideToolApproval(_ context.Context, id, approvalID string, decision sessionplatform.ToolApprovalDecision) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.decideCalls = append(f.decideCalls, decideCall{id: id, approvalID: approvalID, decision: decision})
-	if f.decideResponse != nil {
-		return f.decideResponse(id, approvalID, decision)
-	}
-	return nil
 }
 
 func (f *fakeSessionPlatform) WriteSession(_ context.Context, id, payload string, opts sessionplatform.WriteOptions) (*sessionplatform.WriteResult, error) {

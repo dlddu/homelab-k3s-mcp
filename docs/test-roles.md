@@ -6,6 +6,7 @@
 - AC3: 세션은 시작할 때의 버전으로 자기 역할만 읽는다 (PRD: roles)
 - AC4: 소유자도 역할 세션도 아닌 호출자는 거부된다 (PRD: roles)
 - AC5: 도구 표기와 미설정 시 도구 에러 (PRD: roles)
+- AC6: 역할 세션은 역할의 최신 권한이 여는 도구만 부른다 (PRD: roles)
 
 주 배포는 인증을 끄고 돌아, 세션 헤더가 없는 호출은 소유자이고 있는 호출은 그 세션이다. API 키 호출자는
 tenancy 변형(`tests/k8s/kind/tenancy-variant.yaml`)으로 본다. 역할 DB는 docstore 픽스처 하나라 두 배포가
@@ -28,7 +29,8 @@ tenancy 변형(`tests/k8s/kind/tenancy-variant.yaml`)으로 본다. 역할 DB는
 ### 시나리오 2: 역할 세션은 역할이 기록된 뒤에 첫 지시를 받는다
 - **사전 조건**: 내용과 작업 종류가 있는 역할
 - **실행 단계**: 작업 종류와 첫 지시로 시작 → 출력 읽기 → 그 세션으로 `role_get` → 모르는 작업 종류로 시작
-- **기대 결과**: 역할·버전과 `sent: true`, 지시의 출력, 세션이 읽은 자기 역할. 모르는 작업 종류는 도구 에러이고
+- **기대 결과**: 역할·버전과 `sent: true`, 역할 세션으로 표시된 세션(`session.role: true`), 지시의 출력, 세션이
+  읽은 자기 역할. 모르는 작업 종류는 도구 에러이고
   세션이 생기지 않는다
 - **검증 AC**: AC2
 - **자동화**: Go 단위 `internal/server/roles_test.go` (`TestRoleSessionIsBoundBeforeItsFirstPrompt`,
@@ -59,3 +61,16 @@ tenancy 변형(`tests/k8s/kind/tenancy-variant.yaml`)으로 본다. 역할 DB는
 - **검증 AC**: AC5
 - **자동화**: Go 단위 `internal/server/roles_test.go` (`TestRoleToolsWithoutAStoreAreUnavailable`,
   `TestRoleToolsRejectBadArguments`) + 통합 `tests/integration/roles_sc5.py`.
+
+### 시나리오 6: 역할 세션은 역할의 최신 권한이 여는 도구만 부른다
+- **사전 조건**: 내용과 작업 종류만 있고 권한이 없는 역할, 그 역할로 시작한 세션
+- **실행 단계**: 세션에서 `tools/list`·`ping` → 관리 화면에서 도구 셋(`ping`·`session_list`·`session_write`)을
+  등급 0으로 저장 → 목록·`ping`·`session_write` → 등급 1로 저장 → 목록·`role_get` → 낡은 판과 등급 2로 저장
+- **기대 결과**: 권한 없이는 `role_get`만 보이고 `ping`은 「no permission written」. 등급 0에서는 읽기 도구
+  둘만 더해지고 `session_write`는 등급·판을 적은 거부. 등급 1에서는 `session_write`가 보이고 `role_get`이 판 2·
+  등급 1·도구 넷을 돌려준다. 낡은 판과 등급 2는 422. 역할 없는 세션과 소유자의 목록은 그대로다
+- **검증 AC**: AC6
+- **자동화**: Go 단위 `internal/server/role_permissions_test.go` (`TestRoleWithoutPermissionMayOnlyReadItsRole`,
+  `TestGradeZeroOpensOnlyTheReadOnlyToolsOfTheList`, `TestUnreadablePermissionRefusesTheRoleSession`) +
+  `internal/roles/roles_test.go` (`TestPermissionIsStoredSortedAndOnce`) + `internal/admin/roles_test.go`
+  (`TestRolesPageShowsThePermission`) + 통합 `tests/integration/roles_sc6.py`.

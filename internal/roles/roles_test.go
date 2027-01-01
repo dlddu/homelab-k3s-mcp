@@ -71,6 +71,19 @@ func TestChangesAreCheckedBeforeTheyAreWritten(t *testing.T) {
 		"blank content":        {func(s *Store) error { return s.AddVersion(ctx, Version{Role: "r", Content: "\r\n "}, 0) }, false},
 		"work type":            {func(s *Store) error { return s.SaveWorkType(ctx, WorkType{Name: "ops", Role: "r"}) }, true},
 		"work type, no name":   {func(s *Store) error { return s.SaveWorkType(ctx, WorkType{Role: "r"}) }, false},
+		"permission": {func(s *Store) error {
+			return s.SavePermission(ctx, Permission{Role: "r", Tools: []string{"db_query"}, Grades: map[string]int{"ops": GradeApproved}}, 0)
+		}, true},
+		"permission, no tools": {func(s *Store) error { return s.SavePermission(ctx, Permission{Role: "r"}, 0) }, true},
+		"permission, bad tool": {func(s *Store) error {
+			return s.SavePermission(ctx, Permission{Role: "r", Tools: []string{"db query"}}, 0)
+		}, false},
+		"permission, grade 2": {func(s *Store) error {
+			return s.SavePermission(ctx, Permission{Role: "r", Grades: map[string]int{"ops": 2}}, 0)
+		}, false},
+		"permission, bad work type": {func(s *Store) error {
+			return s.SavePermission(ctx, Permission{Role: "r", Grades: map[string]int{"Ops!": 0}}, 0)
+		}, false},
 	} {
 		stub := &sqlStub{affected: 1}
 		err := tc.change(NewStore(stub))
@@ -95,6 +108,7 @@ func TestChangesThatMatchNothingAreRefused(t *testing.T) {
 	ctx := context.Background()
 	for name, change := range map[string]func(*Store) error{
 		"stale edit":        func(s *Store) error { return s.AddVersion(ctx, Version{Role: "r", Content: "x"}, 3) },
+		"stale permission":  func(s *Store) error { return s.SavePermission(ctx, Permission{Role: "r"}, 3) },
 		"unknown version":   func(s *Store) error { return s.SetCurrent(ctx, "r", 9) },
 		"unknown role":      func(s *Store) error { return s.SaveWorkType(ctx, WorkType{Name: "ops", Role: "ghost"}) },
 		"role with history": func(s *Store) error { return s.RemoveRole(ctx, "r") },
@@ -103,5 +117,21 @@ func TestChangesThatMatchNothingAreRefused(t *testing.T) {
 		if err := change(NewStore(&sqlStub{})); !errors.As(err, &refused) {
 			t.Errorf("%s: err = %v, want a refusal", name, err)
 		}
+	}
+}
+
+func TestPermissionIsStoredSortedAndOnce(t *testing.T) {
+	stub := &sqlStub{affected: 1}
+	err := NewStore(stub).SavePermission(context.Background(), Permission{
+		Role: "r", Tools: []string{"session_list", " db_query", "session_list"}, Grades: map[string]int{"ops": 1},
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stub.params[0][2]; got != `["db_query","session_list"]` {
+		t.Errorf("tools = %v", got)
+	}
+	if got := stub.params[0][3]; got != `{"ops":1}` {
+		t.Errorf("grades = %v", got)
 	}
 }

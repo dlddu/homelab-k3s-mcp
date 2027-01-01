@@ -1,5 +1,6 @@
 // Package roles keeps the agents' roles: what each one is told, in versions
-// that only ever accumulate, and which session works as which version. They
+// that only ever accumulate, what each may do, in revisions that accumulate the
+// same way, and which session works as which version. They
 // live in a docstore SQL database no db_* call can reach. People change them on
 // the admin page (internal/admin); the role_* tools read them and bind sessions.
 package roles
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,7 +32,22 @@ const (
 	maxNote  = 200
 )
 
-var slug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+var (
+	slug     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+	toolName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+)
+
+// Grades a work type can run at (design: 권한과 자율성 등급). Grade 0 opens only
+// the read-only tools of the role's list; grade 1 opens the whole list, each
+// tool behind whatever approval the server already asks for it.
+const (
+	GradeRead     = 0
+	GradeApproved = 1
+)
+
+// ReadTool is the one tool every role session may call whatever its
+// permission: without it a session could not learn what it is.
+const ReadTool = "role_get"
 
 // ErrNoBinding means the session was not started as a role.
 var ErrNoBinding = errors.New("this session has no role: it was not started with role_session_start")
@@ -62,6 +79,31 @@ type WorkType struct {
 	Role        string
 	Description string
 }
+
+// Tool is one tool a permission can name.
+type Tool struct {
+	Name     string
+	ReadOnly bool
+}
+
+// Permission is what a role may do. Unlike a version it is not pinned to a
+// session: every call of every session of the role is checked against the
+// newest revision, so taking a tool away takes it away at once.
+type Permission struct {
+	Role     string
+	Revision int64
+	// Tools the role may call, sorted.
+	Tools []string
+	// Grades maps a work type to its grade. A work type missing here is at
+	// GradeRead, so a route moved to this role starts with read-only tools.
+	Grades    map[string]int
+	Note      string
+	CreatedBy string
+	CreatedAt time.Time
+}
+
+// Grade is the grade sessions of workType run at.
+func (p Permission) Grade(workType string) int { return p.Grades[workType] }
 
 // Binding is the role version a session works as, for as long as it lives.
 type Binding struct {
@@ -121,6 +163,20 @@ CREATE TABLE IF NOT EXISTS role_session (
   started_at TEXT NOT NULL,
   FOREIGN KEY (role, version) REFERENCES role_version(role, version)
 );
+CREATE TABLE IF NOT EXISTS role_permission (
+  role TEXT NOT NULL REFERENCES role(name),
+  revision INTEGER NOT NULL,
+  tools TEXT NOT NULL,
+  grades TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (role, revision)
+);
+CREATE TRIGGER IF NOT EXISTS role_permission_is_immutable BEFORE UPDATE ON role_permission
+BEGIN SELECT RAISE(ABORT, 'a permission revision never changes'); END;
+CREATE TRIGGER IF NOT EXISTS role_permission_is_kept BEFORE DELETE ON role_permission
+BEGIN SELECT RAISE(ABORT, 'a permission revision is never deleted'); END;
 CREATE TRIGGER IF NOT EXISTS role_version_becomes_current AFTER INSERT ON role_version
 BEGIN UPDATE role SET current = NEW.version WHERE name = NEW.role; END;
 CREATE TRIGGER IF NOT EXISTS role_version_is_immutable BEFORE UPDATE ON role_version
@@ -340,12 +396,13 @@ ON CONFLICT (name) DO UPDATE SET title = excluded.title`, name, title)
 func (s *Store) RemoveRole(ctx context.Context, name string) error {
 	n, err := s.exec(ctx, `DELETE FROM role WHERE name = ?1
 AND NOT EXISTS (SELECT 1 FROM role_version WHERE role = ?1)
+AND NOT EXISTS (SELECT 1 FROM role_permission WHERE role = ?1)
 AND NOT EXISTS (SELECT 1 FROM work_type WHERE role = ?1)`, name)
 	if err != nil {
 		return err
 	}
 	if n == 0 {
-		return invalid("%s 역할이 없거나, 이미 내용이나 작업 종류가 있어 지울 수 없습니다", name)
+		return invalid("%s 역할이 없거나, 이미 내용·권한·작업 종류가 있어 지울 수 없습니다", name)
 	}
 	return nil
 }
@@ -418,4 +475,100 @@ ON CONFLICT (name) DO UPDATE SET role = excluded.role, description = excluded.de
 func (s *Store) RemoveWorkType(ctx context.Context, name string) error {
 	_, err := s.exec(ctx, `DELETE FROM work_type WHERE name = ?`, name)
 	return err
+}
+
+const permissionColumns = `role, revision, tools, grades, note, created_by, created_at`
+
+func scanPermission(row []json.RawMessage) (Permission, error) {
+	var p Permission
+	var tools, grades string
+	if err := scan(row, &p.Role, &p.Revision, &tools, &grades, &p.Note, &p.CreatedBy, &p.CreatedAt); err != nil {
+		return Permission{}, err
+	}
+	if err := json.Unmarshal([]byte(tools), &p.Tools); err != nil {
+		return Permission{}, fmt.Errorf("role %s permission %d tools: %w", p.Role, p.Revision, err)
+	}
+	if err := json.Unmarshal([]byte(grades), &p.Grades); err != nil {
+		return Permission{}, fmt.Errorf("role %s permission %d grades: %w", p.Role, p.Revision, err)
+	}
+	return p, nil
+}
+
+// Permissions lists the newest permission of every role that has one.
+func (s *Store) Permissions(ctx context.Context) ([]Permission, error) {
+	rows, err := s.query(ctx, `SELECT `+permissionColumns+` FROM role_permission p
+WHERE revision = (SELECT max(revision) FROM role_permission WHERE role = p.role) ORDER BY role`)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Permission, 0, len(rows))
+	for _, row := range rows {
+		p, err := scanPermission(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// CurrentPermission is the newest permission of role; false when none was
+// ever written, which leaves the role nothing but ReadTool.
+func (s *Store) CurrentPermission(ctx context.Context, role string) (Permission, bool, error) {
+	rows, err := s.query(ctx, `SELECT `+permissionColumns+` FROM role_permission
+WHERE role = ? ORDER BY revision DESC LIMIT 1`, role)
+	if err != nil || len(rows) == 0 {
+		return Permission{}, false, err
+	}
+	p, err := scanPermission(rows[0])
+	return p, err == nil, err
+}
+
+// SavePermission writes the next permission of a role. base is the newest
+// revision the writer had seen, as for AddVersion.
+func (s *Store) SavePermission(ctx context.Context, p Permission, base int64) error {
+	tools := make([]string, 0, len(p.Tools))
+	for _, t := range p.Tools {
+		t = strings.TrimSpace(t)
+		if !toolName.MatchString(t) {
+			return invalid("도구 이름이 올바르지 않습니다: %q", t)
+		}
+		if !slices.Contains(tools, t) {
+			tools = append(tools, t)
+		}
+	}
+	slices.Sort(tools)
+	grades := map[string]int{}
+	for workType, grade := range p.Grades {
+		if !slug.MatchString(workType) {
+			return invalid("작업 종류 이름이 올바르지 않습니다: %q", workType)
+		}
+		if grade != GradeRead && grade != GradeApproved {
+			return invalid("%s 작업 종류의 등급은 0이나 1입니다 (받은 값 %d)", workType, grade)
+		}
+		grades[workType] = grade
+	}
+	note, err := checkText("바꾼 이유", p.Note, maxNote)
+	if err != nil {
+		return err
+	}
+	toolsJSON, err := json.Marshal(tools)
+	if err != nil {
+		return err
+	}
+	gradesJSON, err := json.Marshal(grades)
+	if err != nil {
+		return err
+	}
+	n, err := s.exec(ctx, `INSERT INTO role_permission (role, revision, tools, grades, note, created_by, created_at)
+SELECT r.name, ?2 + 1, ?3, ?4, ?5, ?6, ?7 FROM role r
+WHERE r.name = ?1 AND (SELECT coalesce(max(revision), 0) FROM role_permission WHERE role = ?1) = ?2`,
+		p.Role, base, string(toolsJSON), string(gradesJSON), note, p.CreatedBy, s.stamp())
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return invalid("%s 역할이 없거나, 그사이 다른 권한 변경이 저장됐습니다. 다시 열어 최신 권한에서 고쳐 주세요", p.Role)
+	}
+	return nil
 }

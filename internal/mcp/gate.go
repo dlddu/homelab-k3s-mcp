@@ -205,20 +205,6 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).pocketAideNotificationSend,
 	},
-	"pocket_aide_chat_presence_get": {
-		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
-			kind:   touchesNothing,
-			reason: "reads whether the owner is on PocketAide's chat screen; reaches no kubernetes resource",
-		}},
-		handle: (*Handler).pocketAideChatPresenceGet,
-	},
-	"pocket_aide_chat_diagnostics_get": {
-		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
-			kind:   touchesNothing,
-			reason: "reads the owner's recent PocketAide chat gesture events; reaches no kubernetes resource",
-		}},
-		handle: (*Handler).pocketAideChatDiagnosticsGet,
-	},
 	"drop_token_issue": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
@@ -296,13 +282,6 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).sessionRecover,
 	},
-	"session_github_credentials_install": {
-		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
-			kind:   touchesNothing,
-			reason: "has a session's own pod install a GitHub token through the session platform API; reaches no kubernetes resource",
-		}},
-		handle: (*Handler).sessionGitHubCredentialsInstall,
-	},
 	"session_archive": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
@@ -330,20 +309,6 @@ var toolRegistry = map[string]toolEntry{
 			reason: "writes through the session platform API; reaches no kubernetes resource",
 		}},
 		handle: (*Handler).sessionWrite,
-	},
-	"session_tool_approvals": {
-		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
-			kind:   touchesNothing,
-			reason: "lists a turn's waiting tool calls through the session platform API; reaches no kubernetes resource",
-		}},
-		handle: (*Handler).sessionToolApprovals,
-	},
-	"session_tool_approval_decide": {
-		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
-			kind:   touchesNothing,
-			reason: "relays one decision through the session platform API; reaches no kubernetes resource",
-		}},
-		handle: (*Handler).sessionToolApprovalDecide,
 	},
 
 	"aws_config_get": {

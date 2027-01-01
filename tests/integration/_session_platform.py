@@ -66,6 +66,9 @@ def kubectl(*args: str, check: bool = True) -> str:
     return proc.stdout
 
 
+SERVER_TENANT = "homelab-k3s-mcp"
+
+
 def session_payload(
     *,
     session_id: str,
@@ -81,7 +84,8 @@ def session_payload(
     ``pod`` is omitted (not empty) for a snapshotted session: its pods have been
     reclaimed, and the field is ``omitempty`` on the wire. ``checkpoint`` and
     ``model`` are omitted too -- session_list exposes neither, and the control
-    plane's decode ignores fields the PRD does not surface.
+    plane's decode ignores fields the PRD does not surface. ``tenant`` is the
+    server's own (fixture SESSION_PLATFORM_TENANTS), so the tools see it.
     """
     payload = {
         "id": session_id,
@@ -90,6 +94,7 @@ def session_payload(
         "state": state,
         "createdAt": created_at,
         "lastAccess": last_access,
+        "tenant": SERVER_TENANT,
     }
     if pod:
         payload["pod"] = pod
@@ -251,10 +256,21 @@ def live_shell_session(name: str) -> Iterator[tuple[str, dict]]:
             delete_and_reclaim(url, session)
 
 
+def server_tenant_token() -> str:
+    """A token of the server's own account, so a session made here is in the
+    tenant the session tools see (fixture SESSION_PLATFORM_TENANTS)."""
+    proc = subprocess.run(
+        ["kubectl", "-n", "homelab-k3s-mcp", "create", "token", "homelab-k3s-mcp", "--audience", "session-platform"],
+        capture_output=True, text=True, check=True,
+    )
+    return proc.stdout.strip()
+
+
 def create_shell_session(url: str, name: str) -> dict:
     response = httpx.post(
         f"{url}{SESSIONS_PATH}",
         json={"name": name, "workloadType": SHELL_WORKLOAD},
+        headers={"Authorization": f"Bearer {server_tenant_token()}"},
         timeout=CREATE_TIMEOUT,
     )
     assert response.status_code == 201, (
