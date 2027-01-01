@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dlddu/homelab-k3s-mcp/internal/roles"
@@ -21,6 +22,7 @@ type RoleStore interface {
 	Route(ctx context.Context, workType string) (roles.Role, error)
 	Bind(ctx context.Context, b roles.Binding) error
 	BindingOf(ctx context.Context, session string) (roles.Binding, error)
+	CurrentPermission(ctx context.Context, role string) (roles.Permission, bool, error)
 }
 
 // WithRoles installs the role store.
@@ -28,6 +30,7 @@ func WithRoles(store RoleStore) Option {
 	return func(h *Handler) {
 		if store != nil {
 			h.roles = store
+			h.roleBindings = &sync.Map{}
 		}
 	}
 }
@@ -82,7 +85,7 @@ func (h *Handler) roleGet(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 }
 
 func (h *Handler) ownRole(ctx context.Context, session string, role *string, version int64) any {
-	bound, err := h.roles.BindingOf(ctx, session)
+	bound, err := h.bindingOf(ctx, session)
 	if err != nil {
 		return toolError(ctx, err)
 	}
@@ -97,6 +100,9 @@ func (h *Handler) ownRole(ctx context.Context, session string, role *string, ver
 	payload := versionFields(r, v)
 	payload["workType"] = bound.WorkType
 	payload["session"] = bound.Session
+	if sc := roleScopeFrom(ctx); sc != nil && sc.err == nil {
+		payload["permission"] = sc.fields()
+	}
 	return successResult(payload)
 }
 

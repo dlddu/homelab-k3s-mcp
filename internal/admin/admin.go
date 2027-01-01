@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dlddu/homelab-k3s-mcp/internal/opensearch"
+	"github.com/dlddu/homelab-k3s-mcp/internal/roles"
 	"github.com/dlddu/homelab-k3s-mcp/internal/tenancy"
 )
 
@@ -57,6 +58,7 @@ var notices = map[string]string{
 	"version-current":   "현재 버전을 바꿨습니다. 새로 시작하는 세션부터 적용됩니다.",
 	"work-type-saved":   "작업 종류를 저장했습니다.",
 	"work-type-removed": "작업 종류를 지웠습니다.",
+	"permission-saved":  "권한을 저장했습니다. 이 역할로 돌고 있는 세션에도 바로 적용됩니다.",
 }
 
 //go:embed page.html
@@ -86,11 +88,13 @@ type handler struct {
 	registry Registry
 	usage    Usage
 	roles    Roles
+	// tools are what a role's permission can name.
+	tools []roles.Tool
 }
 
 // Handler serves the admin page and its form posts.
-func Handler(registry Registry, usage Usage, roles Roles) http.Handler {
-	h := &handler{registry: registry, usage: usage, roles: roles}
+func Handler(registry Registry, usage Usage, roleStore Roles, tools []roles.Tool) http.Handler {
+	h := &handler{registry: registry, usage: usage, roles: roleStore, tools: tools}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.show)
 	change := func(path, done string, apply func(ctx context.Context, f url.Values, by string) error) {

@@ -8,8 +8,9 @@ import (
 )
 
 type advertisedTool struct {
-	name string
-	raw  json.RawMessage
+	name     string
+	readOnly bool
+	raw      json.RawMessage
 }
 
 var advertisedTools = mustSplitToolsList()
@@ -24,23 +25,30 @@ func mustSplitToolsList() []advertisedTool {
 	out := make([]advertisedTool, 0, len(doc.Tools))
 	for _, raw := range doc.Tools {
 		var t struct {
-			Name string `json:"name"`
+			Name        string `json:"name"`
+			Annotations struct {
+				ReadOnlyHint *bool `json:"readOnlyHint"`
+			} `json:"annotations"`
 		}
 		if err := json.Unmarshal(raw, &t); err != nil {
 			panic("tools/list entry is not valid JSON: " + err.Error())
 		}
-		out = append(out, advertisedTool{name: t.Name, raw: raw})
+		if t.Annotations.ReadOnlyHint == nil {
+			panic("tools/list entry " + t.Name + " does not say whether it is read-only; role permissions need it")
+		}
+		out = append(out, advertisedTool{name: t.Name, readOnly: *t.Annotations.ReadOnlyHint, raw: raw})
 	}
 	return out
 }
 
 func toolsList(ctx context.Context) any {
-	if !toolscope.Restricted(ctx) {
+	role := roleScopeFrom(ctx)
+	if !toolscope.Restricted(ctx) && role == nil {
 		return json.RawMessage(toolsListJSON)
 	}
 	tools := []json.RawMessage{}
 	for _, t := range advertisedTools {
-		if toolscope.Allows(ctx, t.name) {
+		if toolscope.Allows(ctx, t.name) && role.allows(t.name) {
 			tools = append(tools, t.raw)
 		}
 	}

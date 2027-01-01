@@ -247,7 +247,7 @@ func buildOpenSearchService(ctx context.Context) (openSearchBackend, mcp.RoleSto
 	}
 	registry := tenancy.NewRegistry(client)
 	roleStore := roles.NewStore(client)
-	return tenancy.NewBackend(client, registry), roleStore, admin.Handler(registry, client, roleStore)
+	return tenancy.NewBackend(client, registry), roleStore, admin.Handler(registry, client, roleStore, mcp.Tools())
 }
 
 func buildAdminServer(handler http.Handler) *http.Server {
