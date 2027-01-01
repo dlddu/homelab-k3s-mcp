@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -134,6 +135,12 @@ func main() {
 				slog.Error("admin listener failed; the admin page is off, /mcp is unaffected", "error", err)
 			}
 		}()
+	}
+
+	if live, ok := gate.(*approvalgate.Client); ok {
+		if store, ok := roleStore.(*roles.Store); ok && store != nil {
+			go settleRoleChanges(shutdownCtx, store, live, durationEnv("ROLE_CHANGE_POLL_SECONDS", 30*time.Second))
+		}
 	}
 
 	<-shutdownCtx.Done()
@@ -366,4 +373,33 @@ func buildGrafanaService() grafana.Service {
 	}
 	slog.Info("grafana cloud integration loaded")
 	return client
+}
+
+// settleRoleChanges applies role change proposals once the owner approves them
+// in PocketAide (prd-roles AC7). Nobody has to call anything after approving.
+func settleRoleChanges(ctx context.Context, store *roles.Store, approvals roles.Approvals, every time.Duration) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		round, cancel := context.WithTimeout(ctx, every+time.Minute)
+		for _, err := range store.SettleChanges(round, approvals) {
+			slog.Warn("role change proposal not settled; trying again next round", "error", err)
+		}
+		cancel()
+	}
+}
+
+// durationEnv reads a whole number of seconds, falling back when unset or
+// not a positive number.
+func durationEnv(key string, fallback time.Duration) time.Duration {
+	seconds, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key)))
+	if err != nil || seconds <= 0 {
+		return fallback
+	}
+	return time.Duration(seconds) * time.Second
 }

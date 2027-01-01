@@ -64,6 +64,10 @@ func (f *fakeRoles) Permissions(context.Context) ([]roles.Permission, error) {
 	return []roles.Permission{{Role: "chief", Revision: 3, Tools: []string{"session_list"}, Grades: map[string]int{"triage": 1},
 		CreatedBy: "silas", CreatedAt: time.Unix(0, 0)}}, nil
 }
+func (f *fakeRoles) RecentChanges(context.Context, int) ([]roles.Change, error) {
+	return []roles.Change{{ID: 7, Role: "chief", Kind: roles.ChangeVersion, Content: "제안한 지침", Reason: "교훈 반영",
+		ProposedBy: "session s-1", ProposedAt: time.Unix(0, 0), ApprovalID: "req-1", Status: roles.ChangePending}}, nil
+}
 func (f *fakeRoles) SavePermission(_ context.Context, p roles.Permission, base int64) error {
 	return f.record("permission %s after %d by %s: %v %v (%s)", p.Role, base, p.CreatedBy, p.Tools, p.Grades, p.Note)
 }
@@ -180,6 +184,7 @@ func TestRolesPageShowsThePermission(t *testing.T) {
 		`action="/roles/permissions"`, `name="base" value="3"`, "3번째",
 		`value="session_list" checked`, `value="db_query">`, `value="session_write">`,
 		`<select name="grade:triage">`, `<option value="1" selected>`,
+		"#7 · chief · 내용 새 버전 · <strong>pending</strong>", "승인 요청 req-1", "이유: 교훈 반영", "제안한 지침",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)

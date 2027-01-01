@@ -30,6 +30,7 @@ type Roles interface {
 	SaveWorkType(ctx context.Context, w roles.WorkType) error
 	RemoveWorkType(ctx context.Context, name string) error
 	Permissions(ctx context.Context) ([]roles.Permission, error)
+	RecentChanges(ctx context.Context, limit int) ([]roles.Change, error)
 	SavePermission(ctx context.Context, p roles.Permission, base int64) error
 }
 
@@ -76,8 +77,12 @@ type rolesView struct {
 	Problem    string
 	Roles      []roleRow
 	WorkTypes  []roles.WorkType
+	Changes    []roles.Change
 	MaxContent int
 }
+
+// recentChanges is how many proposals the page lists.
+const recentChanges = 20
 
 func (h *handler) loadRoles(ctx context.Context) (rolesView, error) {
 	v := rolesView{MaxContent: roles.MaxContent}
@@ -91,6 +96,9 @@ func (h *handler) loadRoles(ctx context.Context) (rolesView, error) {
 	}
 	permissions, err := h.roles.Permissions(ctx)
 	if err != nil {
+		return v, err
+	}
+	if v.Changes, err = h.roles.RecentChanges(ctx, recentChanges); err != nil {
 		return v, err
 	}
 	if v.WorkTypes, err = h.roles.WorkTypes(ctx); err != nil {
