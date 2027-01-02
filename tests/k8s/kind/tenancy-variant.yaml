@@ -68,6 +68,15 @@ spec:
               value: 0.0.0.0:8081
             - name: OPENSEARCH_ENDPOINT
               value: http://docstore.docstore.svc.cluster.local:9200
+            # 운영의 세션 사이드카처럼 API 키로 오는 역할 세션을 본다(roles_sc3·sc4).
+            - name: AGENT_OFFICE_URL
+              value: http://agent-office.agent-office.svc.cluster.local
+            - name: AGENT_OFFICE_TOKEN_FILE
+              value: /var/run/secrets/agent-office/token
+          volumeMounts:
+            - name: agent-office-token
+              mountPath: /var/run/secrets/agent-office
+              readOnly: true
           startupProbe:
             httpGet:
               path: /healthz
@@ -101,6 +110,14 @@ spec:
             capabilities:
               drop:
                 - ALL
+      volumes:
+        - name: agent-office-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: agent-office
+                  expirationSeconds: 3600
+                  path: token
 ---
 apiVersion: v1
 kind: Service

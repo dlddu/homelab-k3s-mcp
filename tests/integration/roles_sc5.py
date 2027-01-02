@@ -1,4 +1,4 @@
-"""roles: 도구 표기와, 저장소 미설정 시 graceful 거부 (e2e).
+"""roles: 도구 표기와, agent-office 미설정 시 graceful 거부 (e2e).
 
 검증 시나리오: test-roles.md#시나리오 5
 실행 대상: auth-variant
@@ -11,7 +11,7 @@ import asyncio
 from _auth_variant import API_KEY, assert_unavailable_refusal
 from _helpers import base_url, open_session, wait_for_healthz
 
-REFUSAL = "roles unavailable: OPENSEARCH_ENDPOINT is not set to a docstore with tenants"
+REFUSAL = "roles unavailable: AGENT_OFFICE_URL is not set"
 
 
 async def test_roles_ac5_annotations_and_unconfigured_refusal(session) -> None:

@@ -1,8 +1,8 @@
 """역할 e2e 의 공유 헬퍼 (매칭 단위가 아니다).
 
-역할은 docstore 픽스처의 DB 하나에 있어 어느 배포의 admin 으로 바꿔도, 어느 배포의 도구로 읽어도
-같다. 주 배포는 인증을 끄고 돌아 세션 헤더가 없으면 소유자이고, 있으면 그 세션이다. API 키
-호출자는 tenancy 변형으로 본다. 헤더 이름은 internal/mcp.SessionIDHeader 와 같아야 한다.
+역할은 agent-office 픽스처(tests/k8s/kind/agent-office.yaml)가 갖고, 바꾸는 것도 그 화면이다. 주 배포는
+인증을 끄고 돌아 세션 헤더가 없으면 소유자이고, 있으면 그 세션이다. API 키 호출자는 tenancy 변형으로
+본다. 헤더 이름은 internal/mcp.SessionIDHeader 와 같아야 한다.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import httpx
 
 from _helpers import port_forward
 from _opensearch import RUN_ID
-from _tenancy import ADMIN_PORT, change, post
+from _tenancy import change
 
 SESSION_HEADER = "X-Session-Platform-Session-Id"
 
@@ -24,8 +24,8 @@ def role_for(case: str) -> str:
 
 
 @contextlib.contextmanager
-def primary_admin() -> Iterator[str]:
-    with port_forward("homelab-k3s-mcp", "homelab-k3s-mcp", ADMIN_PORT, 18091, ready_path="/roles") as admin:
+def office_page() -> Iterator[str]:
+    with port_forward("agent-office", "agent-office", 8081, 18091, ready_path="/roles") as admin:
         yield admin
 
 
@@ -47,16 +47,16 @@ def set_permission(admin: str, role: str, base: int, tools: list[str], grades: d
     return httpx.post(admin + "/roles/permissions", data=form, timeout=60, follow_redirects=False)
 
 
-def roles_page(admin: str) -> str:
-    response = httpx.get(admin + "/roles", timeout=60)
-    assert response.status_code == 200, response.text[:2000]
-    return response.text
-
-
-def refused_change(admin: str, path: str, **form: str) -> str:
-    response = post(admin, path, **form)
-    assert response.status_code == 422, f"{path} {form}: {response.status_code} {response.text[:2000]}"
-    return response.text
+def decide(admin: str, verdict: str, change_id: int) -> None:
+    """제안을 화면에서 승인(approve)하거나 거절(reject)한다. 운영에서는 로그인이 Remote-User 를 붙인다."""
+    response = httpx.post(
+        f"{admin}/changes/{verdict}",
+        data={"id": str(change_id)},
+        headers={"Remote-User": "e2e"},
+        timeout=60,
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, f"{verdict} {change_id}: {response.status_code} {response.text[:2000]}"
 
 
 def in_session(session_id: str, headers: dict[str, str] | None = None) -> dict[str, str]:

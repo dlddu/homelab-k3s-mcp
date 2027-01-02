@@ -54,11 +54,12 @@ type Handler struct {
 	sessionPlatform sessionplatform.Service
 	pocketAide      pocketaide.Service
 	drop            drop.Service
-	// roles is nil on a deployment that keeps none.
-	roles RoleStore
-	// roleBindings caches roles.Binding by session id; see bindingOf. A
-	// pointer, because invoke hands each handler a copy of the Handler.
-	roleBindings *sync.Map
+	// office is nil on a deployment without roles.
+	office AgentOffice
+	// plainSessions holds the ids of sessions known to have no role, which
+	// never changes. A pointer, because invoke hands each handler a copy of
+	// the Handler.
+	plainSessions *sync.Map
 
 	// gate is never nil — an unconfigured deployment gets a gate that refuses.
 	gate approvalgate.Gate
@@ -388,9 +389,9 @@ func (h *Handler) dispatch(ctx context.Context, method string, params json.RawMe
 	case "initialize":
 		return initializeResult(), nil
 	case "tools/list":
-		return toolsList(h.withRoleScope(ctx)), nil
+		return h.toolsList(ctx), nil
 	case "tools/call":
-		return h.toolsCall(h.withRoleScope(ctx), params)
+		return h.toolsCall(ctx, params)
 	case "ping":
 		return map[string]any{}, nil
 	default:
@@ -440,7 +441,7 @@ func (h *Handler) toolsCall(ctx context.Context, params json.RawMessage) (result
 	if !toolscope.Allows(ctx, name) {
 		return nil, errf(-32602, "unknown tool: %s", name)
 	}
-	if refusal := roleRefusal(ctx, name); refusal != "" {
+	if refusal := h.roleRefusal(ctx, name); refusal != "" {
 		return toolText(refusal, true), nil
 	}
 

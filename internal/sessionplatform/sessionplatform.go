@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -119,6 +120,13 @@ func alreadyExists(msg string) *Error   { return &Error{kind: kindAlreadyExists,
 
 // Unavailable reports whether this is the "not configured" kind.
 func (e *Error) Unavailable() bool { return e.kind == kindUnavailable }
+
+// IsNotFound reports whether the control plane knows no such session for this
+// caller: it does not exist, or it belongs to another tenant.
+func IsNotFound(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.kind == kindNotFound
+}
 
 // Session is one session as the control plane reports it. The fields mirror the
 // control plane's `Session` schema; only those the session_list PRD exposes are

@@ -4,7 +4,7 @@
 실행 대상: primary
 병렬 레인: session
 
-권한은 관리 화면에서 바꾸고, 같은 세션의 다음 호출에 바로 적용되는지 본다.
+권한은 agent-office 화면에서 바꾸고, 같은 세션의 다음 호출에 바로 적용되는지 본다.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import asyncio
 
 from _db import error_text, structured
 from _helpers import base_url, open_session, wait_for_healthz
-from _roles import create_role, in_session, primary_admin, role_for, set_permission
+from _roles import create_role, in_session, office_page, role_for, set_permission
 from _session_platform import CREATE_TIMEOUT, control_plane, delete_and_reclaim
 
 TOOLS = ["ping", "session_list", "session_write"]
@@ -48,17 +48,12 @@ async def test_roles_ac6_permission_is_checked_on_every_call(url: str, admin: st
         own = structured(await inside.call_tool("role_get", {}))
         assert own["permission"] == {"revision": 2, "grade": 1, "tools": sorted(["role_get", *TOOLS])}, own
 
-    stale = set_permission(admin, role, 1, [], {})
-    assert stale.status_code == 422 and "다른 권한 변경" in stale.text, stale.status_code
-    too_high = set_permission(admin, role, 2, TOOLS, {role: 2})
-    assert too_high.status_code == 422 and "0이나 1" in too_high.text, too_high.status_code
-
 
 async def run() -> None:
     url = base_url()
     wait_for_healthz(url)
     role = role_for("permission")
-    with primary_admin() as admin, control_plane() as cp_url:
+    with office_page() as admin, control_plane() as cp_url:
         create_role(admin, role, "맡은 일")
         started = None
         try:
