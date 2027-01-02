@@ -75,6 +75,8 @@ EXPECTED_TOOLS = {
     "role_get",
     "role_session_start",
     "role_change_request",
+    "role_task_create",
+    "role_task_get",
 }
 
 # Must match GITHUB_APP_INSTALLATION_ID in the CI "Create test GitHub App secret"

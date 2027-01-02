@@ -47,6 +47,12 @@ func TestClientSpeaksToAgentOffice(t *testing.T) {
 	if _, err := c.Change(ctx, ChangeRequest{Role: "ops", Kind: "version", Rationale: "r"}); err != nil {
 		t.Error(err)
 	}
+	if _, err := c.GiveTask(ctx, TaskRequest{WorkType: "w", Goal: "g", Criteria: []string{"c"}}); err != nil {
+		t.Error(err)
+	}
+	if _, err := c.Tasks(ctx, TaskQuery{ID: 3}); err != nil {
+		t.Error(err)
+	}
 	if err := c.SaveTools(ctx, tools); err != nil {
 		t.Error(err)
 	}
@@ -55,6 +61,8 @@ func TestClientSpeaksToAgentOffice(t *testing.T) {
 		`POST /api/roles/read Bearer me {"caller":{"owner":true}}`,
 		`POST /api/roles/sessions Bearer me {"caller":{"session":"s"},"workType":"w","name":"n","workloadType":"x"}`,
 		`POST /api/roles/changes Bearer me {"caller":{},"role":"ops","kind":"version","rationale":"r"}`,
+		`POST /api/tasks Bearer me {"caller":{},"workType":"w","goal":"g","criteria":["c"]}`,
+		`POST /api/tasks/read Bearer me {"caller":{},"id":3}`,
 		`PUT /api/tools Bearer me {"tools":[{"name":"ping","readOnly":true}]}`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

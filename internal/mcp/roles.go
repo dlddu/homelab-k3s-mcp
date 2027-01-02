@@ -19,6 +19,8 @@ type AgentOffice interface {
 	Read(ctx context.Context, req agentoffice.ReadRequest) (map[string]any, error)
 	Start(ctx context.Context, req agentoffice.StartRequest) (map[string]any, error)
 	Change(ctx context.Context, req agentoffice.ChangeRequest) (map[string]any, error)
+	GiveTask(ctx context.Context, req agentoffice.TaskRequest) (map[string]any, error)
+	Tasks(ctx context.Context, req agentoffice.TaskQuery) (map[string]any, error)
 }
 
 // WithAgentOffice installs the service behind the role_* tools. Without one
@@ -148,10 +150,8 @@ func (h *Handler) roleChangeRequest(ctx context.Context, raw json.RawMessage) (a
 		Grades    map[string]int `json:"grades"`
 		Rationale string         `json:"rationale"`
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&args); err != nil {
-		return nil, errf(-32602, "arguments: %v", err)
+	if rerr := decodeStrict(raw, &args); rerr != nil {
+		return nil, rerr
 	}
 	caller, err := h.officeFor(ctx)
 	if err != nil {
@@ -165,4 +165,64 @@ func (h *Handler) roleChangeRequest(ctx context.Context, raw json.RawMessage) (a
 		return toolError(ctx, err), nil
 	}
 	return successResult(out), nil
+}
+
+func (h *Handler) roleTaskCreate(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	var args struct {
+		WorkType         string   `json:"workType"`
+		Goal             string   `json:"goal"`
+		Criteria         []string `json:"criteria"`
+		SkipVerification bool     `json:"skipVerification"`
+		MemoryMultiplier int      `json:"memoryMultiplier"`
+	}
+	if rerr := decodeStrict(raw, &args); rerr != nil {
+		return nil, rerr
+	}
+	caller, err := h.officeFor(ctx)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	out, err := h.office.GiveTask(ctx, agentoffice.TaskRequest{
+		Caller: caller, WorkType: args.WorkType, Goal: args.Goal, Criteria: args.Criteria,
+		SkipVerification: args.SkipVerification, MemoryMultiplier: args.MemoryMultiplier,
+	})
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	return successResult(out), nil
+}
+
+func (h *Handler) roleTaskGet(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	var args struct {
+		ID *int64 `json:"id"`
+	}
+	if !isNullArg(raw) {
+		if rerr := decodeStrict(raw, &args); rerr != nil {
+			return nil, rerr
+		}
+	}
+	query := agentoffice.TaskQuery{}
+	if args.ID != nil {
+		if query.ID = *args.ID; query.ID < 1 {
+			return nil, errf(-32602, "id must be a positive integer")
+		}
+	}
+	var err error
+	if query.Caller, err = h.officeFor(ctx); err != nil {
+		return toolError(ctx, err), nil
+	}
+	out, err := h.office.Tasks(ctx, query)
+	if err != nil {
+		return toolError(ctx, err), nil
+	}
+	return successResult(out), nil
+}
+
+func decodeStrict(raw json.RawMessage, into any) *rpcErr {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(into); err != nil {
+		return errf(-32602, "arguments: %v", err)
+	}
+	return nil
 }
