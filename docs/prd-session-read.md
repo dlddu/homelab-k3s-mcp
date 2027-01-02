@@ -15,8 +15,12 @@ session-platform 세션의 누적 워크로드 출력을 오프셋 커서로 읽
   `-32602`로 거절한다)
 - 동작: 제어면에 read를 요청해 `offset` 이후 누적된 출력 텍스트와 다음 커서를 받는다.
   `offset=0`은 세션 시작 이후 전체 출력을 반환한다. 워크로드 타입에 따라 반환되는 것이
-  다르다 — `shell`은 PTY stdout/stderr 병합분, `claude-code`는 assistant 텍스트 델타와
-  진단 stderr의 투영이다. 커서 규약(append-only 바이트 오프셋·비파괴)은 두 타입이 동일하다.
+  다르다 — `shell`은 PTY stdout/stderr 병합분, **에이전트 타입(`claude-code`·`codex-chat`·
+  `codex-task`·`minimax-code`)은 작업 전체의 로그가 아니라 대화 투영**이다: assistant 텍스트와
+  진단, 플랫폼의 알림이 실린다. `codex-chat`·`codex-task`는 여기에 MCP 도구 호출이 한 줄씩
+  더해지고 그 호출이 실패하면 그 오류도 한 줄로 실린다 — 다만 그들이 돌린 셸 명령이나 도구
+  출력은 실리지 않는다(필요한 증거는 세션에게 되묻는다). 커서 규약(append-only 바이트
+  오프셋·비파괴)은 모든 워크로드 타입이 동일하다.
 - 반환: `payload`, `nextOffset`, `path`(어느 상태 분기로 처리됐는지), 처리 후 세션 상태. 제어면이 제공한 경우 페이지의 `turns` 및 요청 ticket 또는 `turnKey`에 해당하는 `turn`도 전달한다. 영수증은 발급한 실행에서만 풀리고, `turnKey`는 세션의 파드가 바뀐 뒤에도 풀린다. 턴의 turn_key·ticket·epoch·seq, 상태, 종료 시각과 최종 답변 원문으로 작업 결과를 대조할 수 있다.
   `turn_key`는 그 턴에 붙은 이름의 반향이라 `turnKey`로 찾은 턴은 요청한 키와 같다.
 - 서버 요구 설정: `SESSION_PLATFORM_ENDPOINT` (session_list와 공유)
@@ -39,11 +43,18 @@ session-platform 세션의 누적 워크로드 출력을 오프셋 커서로 읽
 - **설명**: `offset` 이후 누적된 출력과 서버가 발급한 `nextOffset`을 반환한다. `offset=0`
   또는 미지정은 전체 출력을 반환하고, 직전 `nextOffset`으로 재호출하면 그 사이 새로 쌓인
   출력만 반환한다. 새 출력이 없으면 빈 payload와 동일한 커서를 반환한다. 읽기는 비파괴적
-  이므로 같은 커서로 재호출하면 같은 구간을 다시 읽을 수 있다.
+  이므로 같은 커서로 재호출하면 같은 구간을 다시 읽을 수 있다. **무엇이 누적되는지는
+  워크로드 타입이 정한다** — `shell`은 PTY stdout/stderr 병합분이고, 에이전트 타입
+  (`claude-code`·`codex-chat`·`codex-task`·`minimax-code`)은 작업 전체의 로그가 아니라
+  **대화 투영**이다: assistant 텍스트와 진단, 플랫폼의 알림이 실리고 `codex-chat`·
+  `codex-task`에는 MCP 도구 호출이 한 줄씩(실패하면 그 오류도 한 줄로) 더해진다. 그들이
+  돌린 셸 명령과 도구 출력은 실리지 않으므로 증거는 세션에게 되묻어야 한다.
 - **달성 가치**: V5
 - **검증 방법**: `offset=0` 호출로 전체 출력을 받고, 반환된 `nextOffset`으로 재호출하면 빈
   payload가, 이후 새 출력이 쌓인 뒤 같은 커서로 호출하면 증분만 반환된다. 동일 커서 반복
-  호출이 같은 구간을 반환한다.
+  호출이 같은 구간을 반환한다. 에이전트 타입 세션에서는 누적 출력이 대화 투영(assistant
+  텍스트·진단·플랫폼 알림)이고 `codex-chat`·`codex-task`에는 MCP 도구 호출이 한 줄씩
+  실리지만 셸 명령·도구 출력은 실리지 않는다 — 커서 규약은 타입이 달라도 같다.
 
 ### AC2: 상태 분기 노출
 - **설명**: 제어면 read는 대상 세션을 먼저 `active`로 만든 뒤 읽는다(`active`는 직접, `idle`은 승격
