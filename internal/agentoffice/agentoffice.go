@@ -98,6 +98,22 @@ type ChangeRequest struct {
 	Rationale string         `json:"rationale"`
 }
 
+// TaskRequest is role_task_create.
+type TaskRequest struct {
+	Caller           Caller   `json:"caller"`
+	WorkType         string   `json:"workType"`
+	Goal             string   `json:"goal"`
+	Criteria         []string `json:"criteria"`
+	SkipVerification bool     `json:"skipVerification,omitempty"`
+	MemoryMultiplier int      `json:"memoryMultiplier,omitempty"`
+}
+
+// TaskQuery is role_task_get.
+type TaskQuery struct {
+	Caller Caller `json:"caller"`
+	ID     int64  `json:"id,omitempty"`
+}
+
 // Client talks to one agent-office.
 type Client struct {
 	baseURL, tokenFile string
@@ -161,6 +177,20 @@ func (c *Client) Start(ctx context.Context, req StartRequest) (map[string]any, e
 func (c *Client) Change(ctx context.Context, req ChangeRequest) (map[string]any, error) {
 	var out map[string]any
 	err := c.call(ctx, c.http, http.MethodPost, "/api/roles/changes", req, &out)
+	return out, err
+}
+
+// GiveTask answers role_task_create.
+func (c *Client) GiveTask(ctx context.Context, req TaskRequest) (map[string]any, error) {
+	var out map[string]any
+	err := c.call(ctx, c.http, http.MethodPost, "/api/tasks", req, &out)
+	return out, err
+}
+
+// Tasks answers role_task_get.
+func (c *Client) Tasks(ctx context.Context, req TaskQuery) (map[string]any, error) {
+	var out map[string]any
+	err := c.call(ctx, c.http, http.MethodPost, "/api/tasks/read", req, &out)
 	return out, err
 }
 

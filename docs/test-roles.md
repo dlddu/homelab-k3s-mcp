@@ -1,4 +1,4 @@
-# 테스트 문서: 역할 (role_get · role_session_start · role_change_request 공통)
+# 테스트 문서: 역할 (role_get · role_session_start · role_change_request · role_task_create · role_task_get 공통)
 
 ## 검증 대상 AC
 - AC1: agent-office가 답하지 않으면 역할 세션만 멈춘다 (PRD: roles)
@@ -8,6 +8,7 @@
 - AC5: 도구 표기와 미설정 시 도구 에러 (PRD: roles)
 - AC6: 역할 세션은 agent-office가 지금 허락하는 도구만 부른다 (PRD: roles)
 - AC7: 변경 제안은 agent-office 화면에서 승인해야 반영된다 (PRD: roles)
+- AC8: 작업은 도구로 맡기고 읽는다 (PRD: roles)
 
 상대는 운영과 같은 이미지의 agent-office(`tests/k8s/kind/agent-office.yaml`)이고, 역할은 그 화면에서 만든다. 주
 배포는 인증을 끄고 돌아, 세션 헤더가 없는 호출은 소유자이고 있는 호출은 그 세션이다. API 키 호출자는 tenancy
@@ -81,3 +82,13 @@
 - **검증 AC**: AC7
 - **자동화**: Go 단위 `internal/server/roles_test.go` (`TestRoleToolsPassTheCallOnAndTheAnswerBack`) + 통합
   `tests/integration/roles_sc7.py`.
+
+### 시나리오 8: 작업은 도구로 맡기고 읽는다
+- **사전 조건**: 내용과 작업 종류가 있는 역할
+- **실행 단계**: 역할 없는 세션이 검증을 끈 작업을 맡김 → 소유자가 번호로 읽고 목록을 읽음 → 완료 기준이 없는 작업과
+  모르는 작업 종류로 맡김
+- **기대 결과**: 번호와 상태가 바로 돌아오고, 읽은 작업에 목표·완료 기준·맡긴 세션이 그대로 있다. 뒤의 둘은 이유를
+  담은 도구 에러다. 제어면 픽스처에는 에이전트 세션이 없어 작업은 진행되지 않는다
+- **검증 AC**: AC8
+- **자동화**: Go 단위 `internal/server/roles_test.go` (`TestRoleToolsPassTheCallOnAndTheAnswerBack`) + 통합
+  `tests/integration/roles_sc8.py`.

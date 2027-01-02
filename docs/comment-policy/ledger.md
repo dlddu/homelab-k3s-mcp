@@ -124,7 +124,7 @@
 | 2026-10-28 | `internal/pocketaide/pocketaide.go` | 23 | `b21b952a48a8` | — | **재측정 2026-11-12**(`github_commit_status_create` → `github_commit_status_request` 전환에서 이 범위의 주석이 바뀌었다 — 판정하지 않았다) · **필요성 판정 2026-10-28**(`rct_20261028-0003` — 첫 판정 슬라이스, 상세: [`2026-10-28-necessity-first-slice-rct-20261028-0003.md`](passes/2026-10-28-necessity-first-slice-rct-20261028-0003.md)): 제거 0줄 — 지문만 변경(`Unavailable` doc 의 PRD 번호 괄호만 걷음, 23 불변). 비주석 diff 0줄. 남긴 주석은 같은 파일의 유지 목록에 사유를 적었다. 필요성 판정 @지문 `14752893cd6a` |
 | 2026-11-03 | `tests/integration/pocket_aide_notification_send_sc3.py` · `tests/k8s/kind/notify-unregistered-variant.yaml` | 16 | `097e2171cb3a` | 완료 | **필요성 판정 2026-11-04**(`rct_20261104-0003` — 아홉 번째 판정 슬라이스, 상세: [`2026-11-04-necessity-slice-rct-20261104-0003.md`](passes/2026-11-04-necessity-slice-rct-20261104-0003.md)): 제거 0줄, 개작 1곳 — `notify-unregistered-variant.yaml` 머리말의 시험 문서 시나리오 번호 지목을 풀었다(줄 수 16 불변). 남긴 주석의 사유는 같은 패스 파일의 유지 목록. 필요성 판정 @지문 `097e2171cb3a` |
 | 2027-01-01 | `internal/mcp/role_permissions.go` | 17 | `bd22ba90f4f5` | — | **재측정 2027-01-02**(역할을 agent-office 로 옮김): 13→17줄. 판정하지 않았다 — 판정 칸 `—`. 등록 — 2027-01-01 신규 파일(역할 권한 — prd-roles AC6). 필요성 기준 판정 대기. |
-| 2027-01-02 | `internal/agentoffice/agentoffice.go` | 32 | `2bc29f87b89f` | — | 등록 — 2027-01-02 신규 파일(역할을 agent-office 로 옮김). 필요성 기준 판정 대기. |
+| 2027-01-02 | `internal/agentoffice/agentoffice.go` | 36 | `a145e29e2431` | — | **재측정 2027-01-02**(작업 맡기기 — prd-roles AC8): 32→36줄. 판정하지 않았다 — 판정 칸 `—`. 등록 — 2027-01-02 신규 파일(역할을 agent-office 로 옮김). 필요성 기준 판정 대기. |
 | 2027-01-02 | `tests/k8s/kind/agent-office.yaml` | 4 | `43080d862f2d` | — | 등록 — 2027-01-02 신규 파일(역할을 agent-office 로 옮김). 필요성 기준 판정 대기. |
 | 2027-01-02 | `tests/integration/roles_sc1.py` | 1 | `1108660aa1e5` | — | 등록 — 2027-01-02 신규 파일(역할을 agent-office 로 옮김). 필요성 기준 판정 대기. |
 
@@ -183,6 +183,7 @@
 | 2026-11-13 | `tests/integration/session_restore_sc3.py` · `tests/integration/session_restore_sc4.py` · `tests/integration/session_restore_sc5.py` | 5 | `9e8523e22b41` | — | `session_restore` 신설 PR — 시나리오 3·4·5 전용 e2e 로 들어온 새 파일. 아직 판정하지 않았다. |
 | 2027-01-01 | `tests/integration/roles_sc6.py` | 2 | `2316513326f8` | — | **재측정 2027-01-02**(역할을 agent-office 로 옮김): 2→2줄. 판정하지 않았다 — 판정 칸 `—`. 등록 — 2027-01-01 신규 파일(역할 권한 — prd-roles AC6). 필요성 기준 판정 대기. |
 | 2027-01-01 | `tests/integration/roles_sc7.py` | 1 | `04b894ffb419` | — | **재측정 2027-01-02**(역할을 agent-office 로 옮김): 4→1줄. 판정하지 않았다 — 판정 칸 `—`. 등록 — 2027-01-01 신규 파일(역할 변경 제안 — prd-roles AC7). 필요성 기준 판정 대기. |
+| 2027-01-02 | `tests/integration/roles_sc8.py` | 2 | `2f8d598bb41f` | — | 등록 — 2027-01-02 신규 파일(작업 맡기기 — prd-roles AC8). 필요성 기준 판정 대기. |
 
 ## 줄 끝 주석 판정 이력
 

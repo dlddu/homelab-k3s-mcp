@@ -29,6 +29,18 @@ type fakeOffice struct {
 	reads   []agentoffice.ReadRequest
 	starts  []agentoffice.StartRequest
 	changes []agentoffice.ChangeRequest
+	tasks   []agentoffice.TaskRequest
+	queries []agentoffice.TaskQuery
+}
+
+func (f *fakeOffice) GiveTask(_ context.Context, req agentoffice.TaskRequest) (map[string]any, error) {
+	f.tasks = append(f.tasks, req)
+	return f.answer, f.err
+}
+
+func (f *fakeOffice) Tasks(_ context.Context, req agentoffice.TaskQuery) (map[string]any, error) {
+	f.queries = append(f.queries, req)
+	return f.answer, f.err
 }
 
 func (f *fakeOffice) Access(_ context.Context, session string, tools []agentoffice.Tool) (agentoffice.Access, error) {
@@ -164,10 +176,24 @@ func TestRoleToolsPassTheCallOnAndTheAnswerBack(t *testing.T) {
 		t.Errorf("change request = %+v", change)
 	}
 
+	callTool(t, inSession("s-plain", app), 5, "role_task_create", map[string]any{
+		"workType": "incident", "goal": "목표", "criteria": []string{"하나", "둘"}, "skipVerification": true, "memoryMultiplier": 4,
+	})
+	if task := office.tasks[0]; task.WorkType != "incident" || task.Goal != "목표" || len(task.Criteria) != 2 || !task.SkipVerification ||
+		task.MemoryMultiplier != 4 || task.Caller.Session != "s-plain" {
+		t.Errorf("task request = %+v", task)
+	}
+	callTool(t, owner, 6, "role_task_get", map[string]any{"id": 3})
+	callTool(t, owner, 6, "role_task_get", nil)
+	if len(office.queries) != 2 || office.queries[0].ID != 3 || office.queries[1].ID != 0 || !office.queries[1].Caller.Owner {
+		t.Errorf("task queries = %+v", office.queries)
+	}
+
 	office.err = agentoffice.Refused("no version 9 of role \"ops\"")
 	for tool, args := range map[string]map[string]any{
 		"role_get": {"role": "ops", "version": 9}, "role_session_start": startArgs,
 		"role_change_request": {"role": "ops", "kind": "version", "rationale": "x"},
+		"role_task_create":    {"workType": "x", "goal": "g", "criteria": []string{"c"}}, "role_task_get": {"id": 9},
 	} {
 		body := callTool(t, owner, 4, tool, args)
 		if at(t, body, "result", "isError") != true || resultText(t, body) != office.err.Error() {
@@ -273,6 +299,8 @@ func TestRoleToolsRejectBadArguments(t *testing.T) {
 		{"role_session_start", map[string]any{"workType": "incident", "workloadType": "shell"}, "name is required"},
 		{"role_session_start", map[string]any{"workType": "incident", "name": "n", "workloadType": "shell", "prompt": " "}, "prompt must be"},
 		{"role_change_request", map[string]any{"role": "ops", "surprise": 1}, "surprise"},
+		{"role_task_create", map[string]any{"workType": "x", "criteria": "하나"}, "criteria"},
+		{"role_task_get", map[string]any{"id": 0}, "positive integer"},
 	} {
 		body := callTool(t, app, 1, tc.tool, tc.args)
 		message, _ := at(t, body, "error", "message").(string)
@@ -280,7 +308,7 @@ func TestRoleToolsRejectBadArguments(t *testing.T) {
 			t.Errorf("%s %v: %v", tc.tool, tc.args, body)
 		}
 	}
-	if len(office.reads)+len(office.starts)+len(office.changes) != 0 {
+	if len(office.reads)+len(office.starts)+len(office.changes)+len(office.tasks)+len(office.queries) != 0 {
 		t.Error("a refused call reached agent-office")
 	}
 }
@@ -289,6 +317,7 @@ func TestRoleToolsWithoutAgentOfficeAreUnavailable(t *testing.T) {
 	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), &fakeSessionPlatform{})
 	for tool, args := range map[string]map[string]any{
 		"role_get": {}, "role_session_start": startArgs, "role_change_request": {"role": "ops", "kind": "version", "rationale": "x"},
+		"role_task_create": {"workType": "x", "goal": "g", "criteria": []string{"c"}}, "role_task_get": {},
 	} {
 		body := callTool(t, app, 1, tool, args)
 		if at(t, body, "result", "isError") != true || !strings.Contains(resultText(t, body), "roles unavailable") {
