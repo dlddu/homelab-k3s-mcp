@@ -115,9 +115,9 @@ others read-only or read-write, under the same name.
 `OPENSEARCH_TENANCY=off` turns all of this off for a backend without tenants
 (OpenSearch). See [`docs/prd-docstore-tenancy.md`](docs/prd-docstore-tenancy.md).
 
-### Roles (`role_get`, `role_session_start`, `role_change_request`)
+### Roles (`role_get`, `role_session_start`, `role_change_request`, `role_task_create`, `role_task_get`)
 
-Agents' roles, their permissions and the changes proposed to them live in
+Agents' roles, their permissions, the changes proposed to them and the tasks given to them live in
 [agent-office](https://github.com/dlddu/agent-office). This server passes these tools
 on to it, and asks it on every call of a role session which tools that session may
 use. When agent-office does not answer, role sessions are refused and everyone else

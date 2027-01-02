@@ -55,7 +55,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: agent-office
-          image: ghcr.io/dlddu/agent-office:e22c930d7598eafc6f6ceaf4f1a34df4b86b010a
+          image: ghcr.io/dlddu/agent-office:9a9630ac964fd5e219a1448950284c377f974d5f
           env:
             - name: DOCSTORE_ENDPOINT
               value: http://docstore.docstore.svc.cluster.local:9200

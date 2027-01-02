@@ -268,6 +268,20 @@ var toolRegistry = map[string]toolEntry{
 		}},
 		handle: (*Handler).roleChangeRequest,
 	},
+	"role_task_create": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "gives agent-office a task; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).roleTaskCreate,
+	},
+	"role_task_get": {
+		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
+			kind:   touchesNothing,
+			reason: "reads tasks through agent-office; reaches no kubernetes resource",
+		}},
+		handle: (*Handler).roleTaskGet,
+	},
 	"session_create": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
