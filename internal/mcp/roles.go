@@ -1,140 +1,93 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
-	"time"
 
-	"github.com/dlddu/homelab-k3s-mcp/internal/roles"
+	"github.com/dlddu/homelab-k3s-mcp/internal/agentoffice"
 	"github.com/dlddu/homelab-k3s-mcp/internal/sessionplatform"
+	"github.com/dlddu/homelab-k3s-mcp/internal/tenancy"
 )
 
-// RoleStore is the part of roles.Store the role_* tools use. It has nothing
-// that changes a role: that is the admin page's alone.
-type RoleStore interface {
-	Roles(ctx context.Context) ([]roles.Role, error)
-	WorkTypes(ctx context.Context) ([]roles.WorkType, error)
-	Version(ctx context.Context, role string, version int64) (roles.Role, roles.Version, error)
-	Route(ctx context.Context, workType string) (roles.Role, error)
-	Bind(ctx context.Context, b roles.Binding) error
-	BindingOf(ctx context.Context, session string) (roles.Binding, error)
-	CurrentPermission(ctx context.Context, role string) (roles.Permission, bool, error)
+// AgentOffice keeps the roles and decides what a role session may call.
+type AgentOffice interface {
+	Access(ctx context.Context, session string, tools []agentoffice.Tool) (agentoffice.Access, error)
+	Read(ctx context.Context, req agentoffice.ReadRequest) (map[string]any, error)
+	Start(ctx context.Context, req agentoffice.StartRequest) (map[string]any, error)
+	Change(ctx context.Context, req agentoffice.ChangeRequest) (map[string]any, error)
 }
 
-// WithRoles installs the role store.
-func WithRoles(store RoleStore) Option {
+// WithAgentOffice installs the service behind the role_* tools. Without one
+// they answer that they are not configured and no session is a role session.
+func WithAgentOffice(office AgentOffice) Option {
 	return func(h *Handler) {
-		if store != nil {
-			h.roles = store
-			h.roleBindings = &sync.Map{}
+		if office != nil {
+			h.office = office
+			h.plainSessions = &sync.Map{}
 		}
 	}
 }
 
-type rolesUnavailable struct{}
-
-func (rolesUnavailable) Error() string {
-	return "roles unavailable: OPENSEARCH_ENDPOINT is not set to a docstore with tenants"
+// roleCaller tells the owner from a session. The session id comes from the
+// header the session's sidecar sets; it is believed only next to the API key,
+// which the sidecar holds and the workload beside it cannot read. Any other
+// caller could write whatever session it likes there.
+func roleCaller(ctx context.Context) (agentoffice.Caller, error) {
+	id, session := tenancy.IdentityFrom(ctx), sessionIDFrom(ctx)
+	kind, _, _ := strings.Cut(id.Key, ":")
+	switch {
+	case kind == "jwt", id == tenancy.Anonymous && session == "":
+		return agentoffice.Caller{Owner: true, Identity: id.Key}, nil
+	case kind == "api_key" || id == tenancy.Anonymous:
+		if session == "" {
+			return agentoffice.Caller{}, errors.New("role tools answer the owner or a platform session, and this API key call names no session")
+		}
+		return agentoffice.Caller{Session: session, Identity: id.Key}, nil
+	default:
+		return agentoffice.Caller{}, errors.New("role tools answer the owner or a platform session, and this caller is neither")
+	}
 }
-func (rolesUnavailable) Unavailable() bool { return true }
+
+// officeFor is what every role tool needs before it asks agent-office.
+func (h *Handler) officeFor(ctx context.Context) (agentoffice.Caller, error) {
+	if h.office == nil {
+		return agentoffice.Caller{}, agentoffice.NotConfigured{}
+	}
+	return roleCaller(ctx)
+}
 
 func (h *Handler) roleGet(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
 	obj, ok := decodeObject(raw)
 	if !ok && !isNullArg(raw) {
 		return nil, errf(-32602, "arguments must be an object")
 	}
-	role := optionalString(obj, "role")
-	if obj["role"] != nil && role == nil {
+	req := agentoffice.ReadRequest{Tools: Tools()}
+	if role := optionalString(obj, "role"); role != nil {
+		req.Role = *role
+	} else if obj["role"] != nil {
 		return nil, errf(-32602, "role must be a non-empty string")
 	}
-	var version int64
 	if v := obj["version"]; v != nil {
-		n, ok := intValue(v)
-		if !ok || n < 1 {
+		if req.Version, ok = intValue(v); !ok || req.Version < 1 {
 			return nil, errf(-32602, "version must be a positive integer")
 		}
-		if role == nil {
+		if req.Role == "" {
 			return nil, errf(-32602, "version needs role")
 		}
-		version = n
 	}
-	if h.roles == nil {
-		return toolError(ctx, rolesUnavailable{}), nil
+	var err error
+	if req.Caller, err = h.officeFor(ctx); err != nil {
+		return toolError(ctx, err), nil
 	}
-	caller, err := roles.CallerOf(ctx, sessionIDFrom(ctx))
+	out, err := h.office.Read(ctx, req)
 	if err != nil {
 		return toolError(ctx, err), nil
 	}
-	if !caller.Owner {
-		return h.ownRole(ctx, caller.Session, role, version), nil
-	}
-	if role == nil {
-		return h.roleOverview(ctx), nil
-	}
-	r, v, err := h.roles.Version(ctx, *role, version)
-	if err != nil {
-		return toolError(ctx, err), nil
-	}
-	payload := versionFields(r, v)
-	payload["currentVersion"] = r.Version
-	return successResult(payload), nil
-}
-
-func (h *Handler) ownRole(ctx context.Context, session string, role *string, version int64) any {
-	bound, err := h.bindingOf(ctx, session)
-	if err != nil {
-		return toolError(ctx, err)
-	}
-	if (role != nil && *role != bound.Role) || (version != 0 && version != bound.Version) {
-		return toolText(fmt.Sprintf("this session works as role %q version %d and can read only that; call role_get without arguments",
-			bound.Role, bound.Version), true)
-	}
-	r, v, err := h.roles.Version(ctx, bound.Role, bound.Version)
-	if err != nil {
-		return toolError(ctx, err)
-	}
-	payload := versionFields(r, v)
-	payload["workType"] = bound.WorkType
-	payload["session"] = bound.Session
-	if sc := roleScopeFrom(ctx); sc != nil && sc.err == nil {
-		payload["permission"] = sc.fields()
-	}
-	return successResult(payload)
-}
-
-func (h *Handler) roleOverview(ctx context.Context) any {
-	all, err := h.roles.Roles(ctx)
-	if err != nil {
-		return toolError(ctx, err)
-	}
-	routes, err := h.roles.WorkTypes(ctx)
-	if err != nil {
-		return toolError(ctx, err)
-	}
-	roleItems := make([]any, 0, len(all))
-	for _, r := range all {
-		roleItems = append(roleItems, map[string]any{"role": r.Name, "title": r.Title, "currentVersion": r.Version})
-	}
-	routeItems := make([]any, 0, len(routes))
-	for _, w := range routes {
-		routeItems = append(routeItems, map[string]any{"workType": w.Name, "role": w.Role, "description": w.Description})
-	}
-	return successResult(map[string]any{"roles": roleItems, "workTypes": routeItems})
-}
-
-func versionFields(r roles.Role, v roles.Version) map[string]any {
-	return map[string]any{
-		"role":      r.Name,
-		"title":     r.Title,
-		"version":   v.Version,
-		"note":      v.Note,
-		"createdAt": v.CreatedAt.UTC().Format(time.RFC3339),
-		"content":   v.Content,
-	}
+	return successResult(out), nil
 }
 
 func (h *Handler) roleSessionStart(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
@@ -147,78 +100,69 @@ func (h *Handler) roleSessionStart(ctx context.Context, raw json.RawMessage) (an
 			return nil, errf(-32602, "%s is required", key)
 		}
 	}
-	workType := *optionalString(obj, "workType")
 	var prompt string
 	if v := obj["prompt"]; v != nil {
 		if prompt, ok = v.(string); !ok || strings.TrimSpace(prompt) == "" {
 			return nil, errf(-32602, "prompt must be a non-empty string")
 		}
 	}
-	req, rerr := createRequestArgs(obj)
+	create, rerr := createRequestArgs(obj)
 	if rerr != nil {
 		return nil, rerr
 	}
-	req.Role = true
-	if h.roles == nil {
-		return toolError(ctx, rolesUnavailable{}), nil
-	}
-	caller, err := roles.CallerOf(ctx, sessionIDFrom(ctx))
+	caller, err := h.officeFor(ctx)
 	if err != nil {
 		return toolError(ctx, err), nil
 	}
-	if !caller.Owner {
-		return toolError(ctx, errors.New("only the owner starts role sessions, so nothing was created")), nil
+	req := agentoffice.StartRequest{
+		Caller: caller, WorkType: *optionalString(obj, "workType"), Name: create.Name, WorkloadType: create.WorkloadType,
+		Prompt: prompt, Model: create.Model, Plugins: create.Plugins, MemoryMultiplier: create.MemoryMultiplier,
 	}
-	role, err := h.roles.Route(ctx, workType)
-	if err != nil {
-		return toolError(ctx, err), nil
-	}
-
-	known := map[string]any{"role": role.Name, "version": role.Version, "workType": workType}
-	return h.provision(ctx, "role_session_start", req, known, func(ctx context.Context) (*sessionplatform.Session, map[string]any, error) {
-		created, err := h.sessionPlatform.CreateSession(ctx, req)
+	known := map[string]any{"workType": req.WorkType}
+	return h.provision(ctx, "role_session_start", create, known, func(ctx context.Context) (*sessionplatform.Session, map[string]any, error) {
+		out, err := h.office.Start(ctx, req)
 		if err != nil {
 			return nil, nil, err
 		}
-		// Bound before anything is written to it: no turn of a role session
-		// runs without its role on record.
-		if err := h.roles.Bind(ctx, roles.Binding{
-			Session: created.ID, Role: role.Name, Version: role.Version, WorkType: workType, StartedBy: caller.Identity,
-		}); err != nil {
-			return nil, nil, h.discardUnbound(ctx, created.ID, err)
+		// The session goes through this server's own fields, as session_list
+		// shows it; the rest of the answer is agent-office's.
+		created := &sessionplatform.Session{}
+		encoded, err := json.Marshal(out["session"])
+		if err == nil {
+			err = json.Unmarshal(encoded, created)
 		}
-		detail := map[string]any{"role": role.Name, "version": role.Version, "workType": workType}
-		if prompt != "" {
-			detail["prompt"] = h.firstPrompt(ctx, created.ID, prompt)
+		if err != nil {
+			return nil, nil, err
 		}
-		return created, detail, nil
+		delete(out, "session")
+		return created, out, nil
 	}), nil
 }
 
-func (h *Handler) discardUnbound(ctx context.Context, id string, cause error) error {
-	if err := h.sessionPlatform.DeleteSession(ctx, id); err != nil {
-		return fmt.Errorf("the session's role could not be recorded, so no prompt was sent: %w; its new session %s could not be deleted either (%v), delete it with session_delete", cause, id, err)
+func (h *Handler) roleChangeRequest(ctx context.Context, raw json.RawMessage) (any, *rpcErr) {
+	var args struct {
+		Role      string         `json:"role"`
+		Kind      string         `json:"kind"`
+		Content   string         `json:"content"`
+		Tools     []string       `json:"tools"`
+		Grades    map[string]int `json:"grades"`
+		Rationale string         `json:"rationale"`
 	}
-	return fmt.Errorf("the session's role could not be recorded, so no prompt was sent and the new session was deleted: %w", cause)
-}
-
-// firstPrompt reports a failed write instead of failing the start: the session
-// is there, bound, and takes the same prompt through session_write.
-func (h *Handler) firstPrompt(ctx context.Context, id, prompt string) map[string]any {
-	written, err := h.sessionPlatform.WriteSession(ctx, id, prompt, sessionplatform.WriteOptions{})
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&args); err != nil {
+		return nil, errf(-32602, "arguments: %v", err)
+	}
+	caller, err := h.officeFor(ctx)
 	if err != nil {
-		return map[string]any{
-			"sent":  false,
-			"error": err.Error(),
-			"next":  "the session is bound to its role but has no prompt yet; send it with session_write",
-		}
+		return toolError(ctx, err), nil
 	}
-	sent := map[string]any{"sent": true}
-	if written.Ticket != "" {
-		sent["ticket"] = written.Ticket
+	out, err := h.office.Change(ctx, agentoffice.ChangeRequest{
+		Caller: caller, Role: args.Role, Kind: args.Kind, Content: args.Content,
+		Tools: args.Tools, Grades: args.Grades, Rationale: args.Rationale,
+	})
+	if err != nil {
+		return toolError(ctx, err), nil
 	}
-	if written.AcceptedSeq != nil {
-		sent["accepted_seq"] = *written.AcceptedSeq
-	}
-	return sent
+	return successResult(out), nil
 }

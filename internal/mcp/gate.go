@@ -250,21 +250,21 @@ var toolRegistry = map[string]toolEntry{
 	"role_get": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
-			reason: "reads roles from docstore; reaches no kubernetes resource",
+			reason: "reads roles through agent-office; reaches no kubernetes resource",
 		}},
 		handle: (*Handler).roleGet,
 	},
 	"role_session_start": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
-			reason: "creates a session through the session platform API and records its role in docstore; reaches no kubernetes resource",
+			reason: "has agent-office start a session and record its role; reaches no kubernetes resource",
 		}},
 		handle: (*Handler).roleSessionStart,
 	},
 	"role_change_request": {
 		decl: toolDeclaration{noResourcePermission: &noResourcePermission{
 			kind:   touchesNothing,
-			reason: "records a role change proposal in docstore and asks PocketAide for its approval; reaches no kubernetes resource",
+			reason: "records a role change proposal in agent-office; reaches no kubernetes resource",
 		}},
 		handle: (*Handler).roleChangeRequest,
 	},

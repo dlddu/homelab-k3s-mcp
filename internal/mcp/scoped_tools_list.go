@@ -41,14 +41,14 @@ func mustSplitToolsList() []advertisedTool {
 	return out
 }
 
-func toolsList(ctx context.Context) any {
-	role := roleScopeFrom(ctx)
-	if !toolscope.Restricted(ctx) && role == nil {
+func (h *Handler) toolsList(ctx context.Context) any {
+	refusals := h.roleRefusals(ctx, Tools())
+	if !toolscope.Restricted(ctx) && refusals == nil {
 		return json.RawMessage(toolsListJSON)
 	}
 	tools := []json.RawMessage{}
 	for _, t := range advertisedTools {
-		if toolscope.Allows(ctx, t.name) && role.allows(t.name) {
+		if toolscope.Allows(ctx, t.name) && refusals[t.name] == "" {
 			tools = append(tools, t.raw)
 		}
 	}

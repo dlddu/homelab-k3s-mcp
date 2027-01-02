@@ -4,7 +4,7 @@
 실행 대상: primary
 병렬 레인: session
 
-실물 제어면이 띄우는 세션 종류는 이 픽스처에서 shell 뿐이라, 첫 지시는 셸 명령이다.
+세션은 agent-office 가 만들고 이 서버의 도구로 읽는다. 실물 제어면이 띄우는 세션 종류는 이 픽스처에서 shell 뿐이라, 첫 지시는 셸 명령이다.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import asyncio
 
 from _db import error_text, structured
 from _helpers import base_url, open_session, wait_for_healthz
-from _roles import create_role, in_session, primary_admin, role_for
+from _roles import create_role, in_session, office_page, role_for
 from _session_platform import CREATE_TIMEOUT, control_plane, delete_and_reclaim, sessions_from
 
 READ_POLLS = 30
@@ -53,7 +53,7 @@ async def run() -> None:
     url = base_url()
     wait_for_healthz(url)
     role = role_for("start")
-    with primary_admin() as admin, control_plane() as cp_url:
+    with office_page() as admin, control_plane() as cp_url:
         create_role(admin, role, "맡은 일")
         started = None
         try:

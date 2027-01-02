@@ -1,0 +1,119 @@
+# 역할 도구(role_*)와 역할 세션의 권한이 묻는 상대. 운영에 배포되는 이미지 그대로이고, 데이터는 docstore 픽스처에
+# 둔다. 운영과 다른 점은 Traefik·Sablier 를 거치지 않는 것과 트레이스·알림을 켜지 않는 것이다.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agent-office
+  labels:
+    app.kubernetes.io/part-of: homelab-k3s-mcp-tests
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agent-office
+  namespace: agent-office
+---
+# 호출자 토큰의 TokenReview. 운영은 flux-cd-apps 가 같은 바인딩을 붙인다.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: agent-office-auth-delegator
+  labels:
+    app.kubernetes.io/part-of: homelab-k3s-mcp-tests
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: agent-office
+    namespace: agent-office
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-office
+  namespace: agent-office
+  labels:
+    app.kubernetes.io/part-of: homelab-k3s-mcp-tests
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent-office
+  template:
+    metadata:
+      labels:
+        app: agent-office
+    spec:
+      serviceAccountName: agent-office
+      nodeSelector:
+        kubernetes.io/arch: arm64
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent-office
+          image: ghcr.io/dlddu/agent-office:e22c930d7598eafc6f6ceaf4f1a34df4b86b010a
+          env:
+            - name: DOCSTORE_ENDPOINT
+              value: http://docstore.docstore.svc.cluster.local:9200
+            # 둘째는 API 키 호출자를 보는 tenancy 변형이다.
+            - name: API_CALLERS
+              value: homelab-k3s-mcp/homelab-k3s-mcp,homelab-k3s-mcp-tenancy-variant/default
+            - name: SESSION_PLATFORM_ENDPOINT
+              value: http://control-plane.session-platform.svc.cluster.local
+            - name: SESSION_PLATFORM_TOKEN_FILE
+              value: /var/run/secrets/session-platform/token
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: ui
+              containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: session-platform-token
+              mountPath: /var/run/secrets/session-platform
+              readOnly: true
+      volumes:
+        - name: session-platform-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: session-platform
+                  expirationSeconds: 3600
+                  path: token
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-office
+  namespace: agent-office
+spec:
+  selector:
+    app: agent-office
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+    - name: ui
+      port: 8081
+      targetPort: ui

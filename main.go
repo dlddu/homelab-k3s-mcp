@@ -8,12 +8,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/dlddu/homelab-k3s-mcp/internal/admin"
+	"github.com/dlddu/homelab-k3s-mcp/internal/agentoffice"
 	"github.com/dlddu/homelab-k3s-mcp/internal/approvalgate"
 	"github.com/dlddu/homelab-k3s-mcp/internal/auth"
 	"github.com/dlddu/homelab-k3s-mcp/internal/awsconfig"
@@ -26,7 +26,6 @@ import (
 	"github.com/dlddu/homelab-k3s-mcp/internal/metrics"
 	"github.com/dlddu/homelab-k3s-mcp/internal/opensearch"
 	"github.com/dlddu/homelab-k3s-mcp/internal/pocketaide"
-	"github.com/dlddu/homelab-k3s-mcp/internal/roles"
 	"github.com/dlddu/homelab-k3s-mcp/internal/server"
 	"github.com/dlddu/homelab-k3s-mcp/internal/sessionplatform"
 	"github.com/dlddu/homelab-k3s-mcp/internal/telemetry"
@@ -86,10 +85,11 @@ func main() {
 	ghSvc := buildGitHubService()
 	awsSvc := buildAWSService(ctx)
 	grafanaSvc := buildGrafanaService()
-	osSvc, roleStore, adminHandler := buildOpenSearchService(ctx)
+	osSvc, adminHandler := buildOpenSearchService(ctx)
 	sessionSvc := buildSessionPlatformService()
 	pocketAideSvc := buildPocketAideService()
 	dropSvc := buildDropService()
+	office := buildAgentOffice()
 	gate, gatedKinds := buildGate()
 	gateReader := buildGateReader(k8sSvc)
 	gateCollectionReader := buildGateCollectionReader(k8sSvc)
@@ -101,7 +101,7 @@ func main() {
 	app := server.App(authCfg, k8sSvc, ghSvc, awsSvc, grafanaSvc, osSvc, sessionSvc,
 		mcp.WithGate(gate, gatedKinds), mcp.WithGateReader(gateReader),
 		mcp.WithGateCollectionReader(gateCollectionReader), mcp.WithEventSink(sink),
-		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc), mcp.WithSQL(osSvc), mcp.WithRoles(roleStore))
+		mcp.WithPocketAide(pocketAideSvc), mcp.WithDrop(dropSvc), mcp.WithSQL(osSvc), withOffice(office))
 	srv := &http.Server{
 		Addr:    addr,
 		Handler: telemetry.Handler(app, "/healthz", "/readyz"),
@@ -137,10 +137,8 @@ func main() {
 		}()
 	}
 
-	if live, ok := gate.(*approvalgate.Client); ok {
-		if store, ok := roleStore.(*roles.Store); ok && store != nil {
-			go settleRoleChanges(shutdownCtx, store, live, durationEnv("ROLE_CHANGE_POLL_SECONDS", 30*time.Second))
-		}
+	if office != nil {
+		go tellTools(shutdownCtx, office)
 	}
 
 	<-shutdownCtx.Done()
@@ -235,26 +233,25 @@ func buildAWSService(ctx context.Context) awsconfig.Service {
 	return client
 }
 
-// buildOpenSearchService also returns the role store and the admin page's
-// handler, nil when there are no tenants to keep them in.
-func buildOpenSearchService(ctx context.Context) (openSearchBackend, mcp.RoleStore, http.Handler) {
+// buildOpenSearchService also returns the admin page's handler, nil when there
+// are no tenants to manage.
+func buildOpenSearchService(ctx context.Context) (openSearchBackend, http.Handler) {
 	client, err := opensearch.FromEnv(ctx)
 	if err != nil {
 		slog.Error("failed to initialize opensearch client; tools will return errors", "error", err)
-		return opensearch.NewUnavailable(err.Error()), nil, nil
+		return opensearch.NewUnavailable(err.Error()), nil
 	}
 	if client == nil {
-		slog.Warn("OPENSEARCH_ENDPOINT not set: opensearch_*, db_* and role_* tools will return errors")
-		return opensearch.NewUnavailable(""), nil, nil
+		slog.Warn("OPENSEARCH_ENDPOINT not set: opensearch_* and db_* tools will return errors")
+		return opensearch.NewUnavailable(""), nil
 	}
 	slog.Info("opensearch integration loaded", "auth", client.AuthMode(), "tenancy", client.Tenanted())
 	if !client.Tenanted() {
-		slog.Warn("OPENSEARCH_TENANCY is off: every caller shares one set of documents, and role_* tools will return errors")
-		return client, nil, nil
+		slog.Warn("OPENSEARCH_TENANCY is off: every caller shares one set of documents")
+		return client, nil
 	}
 	registry := tenancy.NewRegistry(client)
-	roleStore := roles.NewStore(client)
-	return tenancy.NewBackend(client, registry), roleStore, admin.Handler(registry, client, roleStore, mcp.Tools())
+	return tenancy.NewBackend(client, registry), admin.Handler(registry, client)
 }
 
 func buildAdminServer(handler http.Handler) *http.Server {
@@ -283,6 +280,47 @@ func buildSessionPlatformService() sessionplatform.Service {
 	}
 	slog.Info("session platform integration loaded")
 	return client
+}
+
+// buildAgentOffice returns nil when there is no agent-office: the role_* tools
+// then answer that they are not configured. A malformed address stops the
+// server, because without an agent-office role sessions have no limits.
+func buildAgentOffice() *agentoffice.Client {
+	client, err := agentoffice.FromEnv()
+	if err != nil {
+		slog.Error("refusing to start", "error", err)
+		os.Exit(1)
+	}
+	if client == nil {
+		slog.Warn("AGENT_OFFICE_URL not set: role_* tools will return errors")
+		return nil
+	}
+	slog.Info("agent-office integration loaded")
+	return client
+}
+
+func withOffice(client *agentoffice.Client) mcp.Option {
+	if client == nil {
+		return mcp.WithAgentOffice(nil)
+	}
+	return mcp.WithAgentOffice(client)
+}
+
+// tellTools gives agent-office the tools its permission form can name. They
+// change only with this server's image, so once per start is enough.
+func tellTools(ctx context.Context, client *agentoffice.Client) {
+	for wait := 10 * time.Second; ; wait = min(2*wait, 10*time.Minute) {
+		err := client.SaveTools(ctx, mcp.Tools())
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		slog.Warn("agent-office did not take the list of tools; trying again", "in", wait, "error", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
 }
 
 func buildPocketAideService() pocketaide.Service {
@@ -373,33 +411,4 @@ func buildGrafanaService() grafana.Service {
 	}
 	slog.Info("grafana cloud integration loaded")
 	return client
-}
-
-// settleRoleChanges applies role change proposals once the owner approves them
-// in PocketAide (prd-roles AC7). Nobody has to call anything after approving.
-func settleRoleChanges(ctx context.Context, store *roles.Store, approvals roles.Approvals, every time.Duration) {
-	ticker := time.NewTicker(every)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-		round, cancel := context.WithTimeout(ctx, every+time.Minute)
-		for _, err := range store.SettleChanges(round, approvals) {
-			slog.Warn("role change proposal not settled; trying again next round", "error", err)
-		}
-		cancel()
-	}
-}
-
-// durationEnv reads a whole number of seconds, falling back when unset or
-// not a positive number.
-func durationEnv(key string, fallback time.Duration) time.Duration {
-	seconds, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key)))
-	if err != nil || seconds <= 0 {
-		return fallback
-	}
-	return time.Duration(seconds) * time.Second
 }

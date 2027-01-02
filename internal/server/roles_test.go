@@ -4,92 +4,95 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/dlddu/homelab-k3s-mcp/internal/agentoffice"
 	"github.com/dlddu/homelab-k3s-mcp/internal/mcp"
-	"github.com/dlddu/homelab-k3s-mcp/internal/roles"
 	"github.com/dlddu/homelab-k3s-mcp/internal/server"
 	"github.com/dlddu/homelab-k3s-mcp/internal/sessionplatform"
 	"github.com/dlddu/homelab-k3s-mcp/internal/tenancy"
 )
 
-// fakeRoles holds one role, "ops" at version 2, doing the work type "incident".
-// trace is shared with the session platform fake, so a test sees the order.
-type fakeRoles struct {
-	bindings map[string]roles.Binding
-	bindErr  error
-	trace    *[]string
-	// permission is ops's newest permission; nil means none was written.
-	permission *roles.Permission
-	permErr    error
-	// bindingReads counts BindingOf calls.
-	bindingReads int
+// fakeOffice answers what a test sets and records what it was asked.
+type fakeOffice struct {
+	access func(session string, tools []agentoffice.Tool) (agentoffice.Access, error)
+	answer map[string]any
+	err    error
+	// started, when set, holds Start until it is closed.
+	started chan struct{}
+
+	asked   [][]agentoffice.Tool
+	reads   []agentoffice.ReadRequest
+	starts  []agentoffice.StartRequest
+	changes []agentoffice.ChangeRequest
 }
 
-func (f *fakeRoles) CurrentPermission(_ context.Context, role string) (roles.Permission, bool, error) {
-	if f.permErr != nil || f.permission == nil || role != f.permission.Role {
-		return roles.Permission{}, false, f.permErr
+func (f *fakeOffice) Access(_ context.Context, session string, tools []agentoffice.Tool) (agentoffice.Access, error) {
+	f.asked = append(f.asked, tools)
+	if f.access == nil {
+		return agentoffice.Access{}, nil
 	}
-	return *f.permission, true, nil
+	return f.access(session, tools)
 }
 
-func (f *fakeRoles) Roles(context.Context) ([]roles.Role, error) {
-	return []roles.Role{{Name: "ops", Title: "운영", Version: 2}}, nil
-}
-func (f *fakeRoles) WorkTypes(context.Context) ([]roles.WorkType, error) {
-	return []roles.WorkType{{Name: "incident", Role: "ops", Description: "장애 조사"}}, nil
-}
-func (f *fakeRoles) Version(_ context.Context, role string, version int64) (roles.Role, roles.Version, error) {
-	r := roles.Role{Name: "ops", Title: "운영", Version: 2}
-	if version == 0 {
-		version = r.Version
-	}
-	if role != "ops" || version > 2 {
-		return roles.Role{}, roles.Version{}, errors.New("no such version")
-	}
-	content := []string{"", "첫 지침", "둘째 지침"}[version]
-	return r, roles.Version{Role: role, Version: version, Content: content, CreatedAt: time.Unix(0, 0)}, nil
-}
-func (f *fakeRoles) Route(_ context.Context, workType string) (roles.Role, error) {
-	if workType != "incident" {
-		return roles.Role{}, errors.New("no work type")
-	}
-	return roles.Role{Name: "ops", Title: "운영", Version: 2}, nil
-}
-func (f *fakeRoles) Bind(_ context.Context, b roles.Binding) error {
-	*f.trace = append(*f.trace, "bind "+b.Session+" "+b.Role+" "+b.WorkType+" by "+b.StartedBy)
-	return f.bindErr
-}
-func (f *fakeRoles) BindingOf(_ context.Context, session string) (roles.Binding, error) {
-	f.bindingReads++
-	b, ok := f.bindings[session]
-	if !ok {
-		return roles.Binding{}, roles.ErrNoBinding
-	}
-	return b, nil
+func (f *fakeOffice) Read(_ context.Context, req agentoffice.ReadRequest) (map[string]any, error) {
+	f.reads = append(f.reads, req)
+	return f.answer, f.err
 }
 
-func rolesApp(store *fakeRoles, opts ...mcp.Option) (http.Handler, *fakeSessionPlatform) {
-	trace := []string{}
-	store.trace = &trace
+func (f *fakeOffice) Start(_ context.Context, req agentoffice.StartRequest) (map[string]any, error) {
+	if f.started != nil {
+		<-f.started
+	}
+	f.starts = append(f.starts, req)
+	return f.answer, f.err
+}
+
+func (f *fakeOffice) Change(_ context.Context, req agentoffice.ChangeRequest) (map[string]any, error) {
+	f.changes = append(f.changes, req)
+	return f.answer, f.err
+}
+
+// rolesApp is a server whose session platform knows s-role as a role session,
+// s-plain as one without a role, s-foreign as another tenant's, and cannot say
+// anything of s-unknown.
+func rolesApp(t *testing.T, office *fakeOffice, opts ...mcp.Option) (http.Handler, *fakeSessionPlatform) {
+	t.Helper()
+	notFound := foreignSessionError(t)
 	platform := &fakeSessionPlatform{}
-	platform.createResponse = func(req sessionplatform.CreateRequest) (*sessionplatform.Session, error) {
-		trace = append(trace, "create "+req.Name+" "+req.WorkloadType)
-		return &sessionplatform.Session{ID: "s-1", Name: req.Name, WorkloadType: req.WorkloadType, State: "active", Role: req.Role}, nil
-	}
-	platform.writeResponse = func(id, payload string) (*sessionplatform.WriteResult, error) {
-		trace = append(trace, "write "+id+" "+payload)
-		return &sessionplatform.WriteResult{Ticket: "t-1"}, nil
-	}
-	platform.deleteResponse = func(id string) error {
-		trace = append(trace, "delete "+id)
-		return nil
+	platform.getResponse = func(id string) (*sessionplatform.Session, error) {
+		switch id {
+		case "s-foreign":
+			return nil, notFound
+		case "s-unknown":
+			return nil, errors.New("control plane is down")
+		}
+		return &sessionplatform.Session{ID: id, State: "active", Role: id == "s-role"}, nil
 	}
 	return server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), platform,
-		append([]mcp.Option{mcp.WithRoles(store)}, opts...)...), platform
+		append([]mcp.Option{mcp.WithAgentOffice(office)}, opts...)...), platform
+}
+
+// foreignSessionError is what the live client returns for a session the
+// control plane answers 404 for.
+func foreignSessionError(t *testing.T) error {
+	t.Helper()
+	control := httptest.NewServer(http.NotFoundHandler())
+	defer control.Close()
+	t.Setenv("SESSION_PLATFORM_ENDPOINT", control.URL)
+	client, err := sessionplatform.FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.GetSession(context.Background(), "s-foreign")
+	if err == nil {
+		t.Fatal("no error for an unknown session")
+	}
+	return err
 }
 
 func as(identity tenancy.Identity, session string, app http.Handler) http.Handler {
@@ -101,68 +104,111 @@ func as(identity tenancy.Identity, session string, app http.Handler) http.Handle
 	})
 }
 
+func inSession(session string, app http.Handler) http.Handler {
+	return as(tenancy.APIKey("k", "1"), session, app)
+}
+
 func resultText(t *testing.T, body map[string]any) string {
 	t.Helper()
 	text, _ := at(t, body, "result", "content", 0, "text").(string)
 	return text
 }
 
-var startArgs = map[string]any{"workType": "incident", "name": "조사", "workloadType": "codex-task", "prompt": "시작"}
+func listedTools(t *testing.T, h http.Handler) []string {
+	t.Helper()
+	body := rpc(t, h, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+	items, _ := at(t, body, "result", "tools").([]any)
+	var names []string
+	for _, item := range items {
+		names = append(names, item.(map[string]any)["name"].(string))
+	}
+	slices.Sort(names)
+	return names
+}
 
-func TestRoleSessionIsBoundBeforeItsFirstPrompt(t *testing.T) {
-	store := &fakeRoles{}
-	app, platform := rolesApp(store)
-	body := callTool(t, as(tenancy.JWT("me"), "", app), 1, "role_session_start", startArgs)
-	want := []string{"create 조사 codex-task", "bind s-1 ops incident by jwt:me", "write s-1 시작"}
-	if !slices.Equal(*store.trace, want) {
-		t.Fatalf("trace = %q, want %q", *store.trace, want)
+func refusal(t *testing.T, h http.Handler, tool string, args map[string]any) string {
+	t.Helper()
+	body := callTool(t, h, 7, tool, args)
+	if text := resultText(t, body); strings.HasPrefix(text, "refused:") {
+		return text
 	}
-	if len(platform.createCalls) != 1 || !platform.createCalls[0].Role {
-		t.Errorf("the session was not created as a role session: %+v", platform.createCalls)
+	return ""
+}
+
+var startArgs = map[string]any{"workType": "incident", "name": "조사", "workloadType": "codex-task", "prompt": "시작", "memoryMultiplier": 4}
+
+func TestRoleToolsPassTheCallOnAndTheAnswerBack(t *testing.T) {
+	office := &fakeOffice{answer: map[string]any{"role": "ops", "version": 2}}
+	app, _ := rolesApp(t, office)
+	owner := as(tenancy.JWT("me"), "", app)
+
+	sc := at(t, callTool(t, owner, 1, "role_get", map[string]any{"role": "ops", "version": 2}), "result", "structuredContent")
+	if at(t, sc, "role") != "ops" || at(t, sc, "version") != float64(2) {
+		t.Errorf("role_get = %v", sc)
 	}
-	sc := at(t, body, "result", "structuredContent")
-	if at(t, sc, "session", "id") != "s-1" || at(t, sc, "session", "role") != true || at(t, sc, "role") != "ops" || at(t, sc, "version") != float64(2) ||
-		at(t, sc, "prompt", "sent") != true || at(t, sc, "prompt", "ticket") != "t-1" {
+	read := office.reads[0]
+	if read.Role != "ops" || read.Version != 2 || !read.Caller.Owner || read.Caller.Session != "" || len(read.Tools) < 30 {
+		t.Errorf("read request = %+v", read)
+	}
+
+	callTool(t, inSession("s-role", app), 2, "role_get", nil)
+	if caller := office.reads[1].Caller; caller.Owner || caller.Session != "s-role" {
+		t.Errorf("caller = %+v", caller)
+	}
+
+	callTool(t, owner, 3, "role_change_request", map[string]any{
+		"role": "ops", "kind": "permission", "tools": []string{"ping"}, "grades": map[string]int{"incident": 1}, "rationale": "이유",
+	})
+	change := office.changes[0]
+	if change.Role != "ops" || change.Kind != "permission" || !slices.Equal(change.Tools, []string{"ping"}) || change.Grades["incident"] != 1 || change.Rationale != "이유" {
+		t.Errorf("change request = %+v", change)
+	}
+
+	office.err = agentoffice.Refused("no version 9 of role \"ops\"")
+	for tool, args := range map[string]map[string]any{
+		"role_get": {"role": "ops", "version": 9}, "role_session_start": startArgs,
+		"role_change_request": {"role": "ops", "kind": "version", "rationale": "x"},
+	} {
+		body := callTool(t, owner, 4, tool, args)
+		if at(t, body, "result", "isError") != true || resultText(t, body) != office.err.Error() {
+			t.Errorf("%s: %v", tool, at(t, body, "result"))
+		}
+	}
+}
+
+func TestRoleSessionStartShowsTheSessionAsSessionListDoes(t *testing.T) {
+	office := &fakeOffice{answer: map[string]any{
+		"session": map[string]any{"id": "s-1", "name": "조사", "workloadType": "codex-task", "state": "active", "role": true, "secret": "x"},
+		"role":    "ops", "version": 2, "workType": "incident", "prompt": map[string]any{"sent": true, "ticket": "t-1"},
+	}}
+	app, platform := rolesApp(t, office)
+	sc := at(t, callTool(t, as(tenancy.JWT("me"), "", app), 1, "role_session_start", startArgs), "result", "structuredContent")
+	session := at(t, sc, "session").(map[string]any)
+	if session["id"] != "s-1" || session["role"] != true || session["secret"] != nil ||
+		at(t, sc, "role") != "ops" || at(t, sc, "version") != float64(2) || at(t, sc, "prompt", "ticket") != "t-1" {
 		t.Errorf("structuredContent = %v", sc)
 	}
-}
-
-func TestUnrecordedRoleSessionIsDeletedWithoutAPrompt(t *testing.T) {
-	store := &fakeRoles{bindErr: errors.New("docstore is down")}
-	app, platform := rolesApp(store)
-	body := callTool(t, as(tenancy.JWT("me"), "", app), 1, "role_session_start", startArgs)
-	if at(t, body, "result", "isError") != true || !strings.Contains(resultText(t, body), "docstore is down") {
-		t.Errorf("result = %v", at(t, body, "result"))
+	start := office.starts[0]
+	if start.WorkType != "incident" || start.Name != "조사" || start.WorkloadType != "codex-task" || start.Prompt != "시작" ||
+		start.MemoryMultiplier != 4 || start.Caller.Identity != "jwt:me" {
+		t.Errorf("start request = %+v", start)
 	}
-	if len(platform.writeCalls) != 0 || !slices.Equal(platform.deleteCalls, []string{"s-1"}) {
-		t.Errorf("writes %v, deletes %v", platform.writeCalls, platform.deleteCalls)
+	if len(platform.createCalls) != 0 {
+		t.Error("this server created a session itself")
 	}
 }
 
-func TestUndeliveredFirstPromptIsReportedAndTheSessionKept(t *testing.T) {
-	app, platform := rolesApp(&fakeRoles{})
-	platform.writeResponse = func(string, string) (*sessionplatform.WriteResult, error) { return nil, errors.New("queue full") }
-	body := callTool(t, as(tenancy.JWT("me"), "", app), 1, "role_session_start", startArgs)
-	prompt := at(t, body, "result", "structuredContent", "prompt")
-	if at(t, prompt, "sent") != false || at(t, prompt, "error") != "queue full" || len(platform.deleteCalls) != 0 {
-		t.Errorf("prompt = %v, deletes %v", prompt, platform.deleteCalls)
-	}
-}
-
-func TestPendingRoleSessionIsStillBoundAndReported(t *testing.T) {
-	store := &fakeRoles{}
-	app, platform := rolesApp(store, mcp.WithSessionCreateWait(10*time.Millisecond))
-	create, release := platform.createResponse, make(chan struct{})
-	platform.createResponse = func(req sessionplatform.CreateRequest) (*sessionplatform.Session, error) {
-		<-release
-		return create(req)
-	}
+func TestSlowRoleSessionIsPendingAndReportedLater(t *testing.T) {
+	office := &fakeOffice{started: make(chan struct{}), answer: map[string]any{
+		"session": map[string]any{"id": "s-1"}, "role": "ops", "prompt": map[string]any{"sent": true},
+	}}
+	app, _ := rolesApp(t, office, mcp.WithSessionCreateWait(10*time.Millisecond))
 	owner := as(tenancy.JWT("me"), "", app)
 	sc := at(t, callTool(t, owner, 1, "role_session_start", startArgs), "result", "structuredContent")
-	if at(t, sc, "pending") != true || at(t, sc, "role") != "ops" || !strings.Contains(at(t, sc, "message").(string), "role_session_start again") {
+	if at(t, sc, "pending") != true || at(t, sc, "workType") != "incident" || !strings.Contains(at(t, sc, "message").(string), "role_session_start again") {
 		t.Fatalf("structuredContent = %v", sc)
 	}
-	close(release)
+	close(office.started)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		listed := at(t, callTool(t, owner, 2, "session_list", map[string]any{}), "result", "structuredContent", "pendingCreates", 0)
@@ -179,74 +225,41 @@ func TestPendingRoleSessionIsStillBoundAndReported(t *testing.T) {
 	}
 }
 
-func TestRoleSessionsAreStartedByTheOwnerForKnownWork(t *testing.T) {
-	bound := map[string]roles.Binding{"s-9": {Session: "s-9", Role: "ops", Version: 1, WorkType: "incident"}, "s-10": {Session: "s-10", Role: "ops", Version: 1, WorkType: "incident"}}
+func TestRoleCallerIsBelievedOnlyWhereItCannotBeForged(t *testing.T) {
 	for name, tc := range map[string]struct {
-		caller   tenancy.Identity
+		identity tenancy.Identity
 		session  string
-		workType string
+		owner    bool
 		want     string
+		refused  string
 	}{
-		"role session":                {tenancy.APIKey("k", "1"), "s-9", "incident", "only the owner"},
-		"role session, not permitted": {tenancy.APIKey("k", "1"), "s-10", "incident", "no permission written"},
-		"bare API key":                {tenancy.APIKey("k", "1"), "", "incident", "names no session"},
-		"workflow":                    {tenancy.GitHubOIDC("o/r/w"), "s-9", "incident", "neither"},
-		"unknown work":                {tenancy.JWT("me"), "", "gardening", "no work type"},
+		"signed in":                       {identity: tenancy.JWT("me"), owner: true},
+		"signed in, with a session name":  {identity: tenancy.JWT("me"), session: "s-role", owner: true},
+		"sidecar":                         {identity: tenancy.APIKey("k", "1"), session: "s-role", want: "s-role"},
+		"API key outside a session":       {identity: tenancy.APIKey("k", "1"), refused: "names no session"},
+		"workflow":                        {identity: tenancy.GitHubOIDC("o/r/w"), refused: "neither"},
+		"workflow naming a session":       {identity: tenancy.GitHubOIDC("o/r/w"), session: "s-role", refused: "neither"},
+		"no authentication":               {identity: tenancy.Anonymous, owner: true},
+		"no authentication, in a session": {identity: tenancy.Anonymous, session: "s-role", want: "s-role"},
 	} {
-		// s-9's role may call role_session_start, so the tool's own owner
-		// check is what refuses it; s-10's role may call nothing.
-		permitted := &roles.Permission{Role: "ops", Revision: 1, Tools: []string{"role_session_start"}, Grades: map[string]int{"incident": 1}}
-		store := &fakeRoles{bindings: bound, permission: permitted}
-		if tc.session == "s-10" {
-			store.permission = nil
+		office := &fakeOffice{answer: map[string]any{}}
+		app, _ := rolesApp(t, office)
+		body := callTool(t, as(tc.identity, tc.session, app), 1, "role_get", nil)
+		if tc.refused != "" {
+			if len(office.reads) != 0 || !strings.Contains(resultText(t, body), tc.refused) {
+				t.Errorf("%s: %v", name, at(t, body, "result"))
+			}
+			continue
 		}
-		app, platform := rolesApp(store)
-		args := map[string]any{"workType": tc.workType, "name": "n", "workloadType": "codex-task"}
-		body := callTool(t, as(tc.caller, tc.session, app), 1, "role_session_start", args)
-		if at(t, body, "result", "isError") != true || !strings.Contains(resultText(t, body), tc.want) || len(platform.createCalls) != 0 {
-			t.Errorf("%s: %v, created %d", name, at(t, body, "result"), len(platform.createCalls))
-		}
-	}
-}
-
-func TestSessionReadsOnlyItsOwnPinnedRole(t *testing.T) {
-	app, _ := rolesApp(&fakeRoles{bindings: map[string]roles.Binding{
-		"s-9": {Session: "s-9", Role: "ops", Version: 1, WorkType: "incident"},
-	}})
-	inside := as(tenancy.APIKey("k", "1"), "s-9", app)
-	sc := at(t, callTool(t, inside, 1, "role_get", nil), "result", "structuredContent")
-	if at(t, sc, "content") != "첫 지침" || at(t, sc, "version") != float64(1) || at(t, sc, "workType") != "incident" {
-		t.Errorf("own role = %v", sc)
-	}
-	for _, args := range []map[string]any{{"role": "chief"}, {"role": "ops", "version": 2}} {
-		body := callTool(t, inside, 2, "role_get", args)
-		if at(t, body, "result", "isError") != true || !strings.Contains(resultText(t, body), "can read only that") {
-			t.Errorf("%v: %v", args, at(t, body, "result"))
-		}
-	}
-	body := callTool(t, as(tenancy.APIKey("k", "1"), "s-unbound", app), 3, "role_get", map[string]any{})
-	if at(t, body, "result", "isError") != true || !strings.Contains(resultText(t, body), "has no role") {
-		t.Errorf("unbound session: %v", at(t, body, "result"))
-	}
-}
-
-func TestOwnerListsRolesAndReadsAnyVersion(t *testing.T) {
-	app, _ := rolesApp(&fakeRoles{})
-	owner := as(tenancy.JWT("me"), "", app)
-	sc := at(t, callTool(t, owner, 1, "role_get", map[string]any{}), "result", "structuredContent")
-	if at(t, sc, "roles", 0, "role") != "ops" || at(t, sc, "workTypes", 0, "workType") != "incident" {
-		t.Errorf("overview = %v", sc)
-	}
-	for version, want := range map[any]string{nil: "둘째 지침", 1: "첫 지침"} {
-		sc := at(t, callTool(t, owner, 2, "role_get", map[string]any{"role": "ops", "version": version}), "result", "structuredContent")
-		if at(t, sc, "content") != want || at(t, sc, "currentVersion") != float64(2) {
-			t.Errorf("version %v = %v", version, sc)
+		if len(office.reads) != 1 || office.reads[0].Caller.Owner != tc.owner || office.reads[0].Caller.Session != tc.want {
+			t.Errorf("%s: %+v", name, office.reads)
 		}
 	}
 }
 
 func TestRoleToolsRejectBadArguments(t *testing.T) {
-	app, platform := rolesApp(&fakeRoles{})
+	office := &fakeOffice{}
+	app, _ := rolesApp(t, office)
 	for _, tc := range []struct {
 		tool string
 		args map[string]any
@@ -259,6 +272,7 @@ func TestRoleToolsRejectBadArguments(t *testing.T) {
 		{"role_session_start", map[string]any{"workType": "incident", "name": "n"}, "workloadType is required"},
 		{"role_session_start", map[string]any{"workType": "incident", "workloadType": "shell"}, "name is required"},
 		{"role_session_start", map[string]any{"workType": "incident", "name": "n", "workloadType": "shell", "prompt": " "}, "prompt must be"},
+		{"role_change_request", map[string]any{"role": "ops", "surprise": 1}, "surprise"},
 	} {
 		body := callTool(t, app, 1, tc.tool, tc.args)
 		message, _ := at(t, body, "error", "message").(string)
@@ -266,21 +280,108 @@ func TestRoleToolsRejectBadArguments(t *testing.T) {
 			t.Errorf("%s %v: %v", tc.tool, tc.args, body)
 		}
 	}
-	if len(platform.createCalls) != 0 {
-		t.Errorf("a refused call created %v", platform.createCalls)
+	if len(office.reads)+len(office.starts)+len(office.changes) != 0 {
+		t.Error("a refused call reached agent-office")
 	}
 }
 
-func TestRoleToolsWithoutAStoreAreUnavailable(t *testing.T) {
-	platform := &fakeSessionPlatform{}
-	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), platform)
-	for tool, args := range map[string]map[string]any{"role_get": {}, "role_session_start": startArgs} {
+func TestRoleToolsWithoutAgentOfficeAreUnavailable(t *testing.T) {
+	app := server.App(nil, unavailableK8s(), unavailableGitHub(), unavailableAWS(), unavailableGrafana(), unavailableOpenSearch(), &fakeSessionPlatform{})
+	for tool, args := range map[string]map[string]any{
+		"role_get": {}, "role_session_start": startArgs, "role_change_request": {"role": "ops", "kind": "version", "rationale": "x"},
+	} {
 		body := callTool(t, app, 1, tool, args)
 		if at(t, body, "result", "isError") != true || !strings.Contains(resultText(t, body), "roles unavailable") {
 			t.Errorf("%s: %v", tool, at(t, body, "result"))
 		}
 	}
-	if len(platform.createCalls) != 0 {
-		t.Error("a session was created without a role store")
+}
+
+// opens answers for a role session that may call only these tools.
+func opens(tools ...string) func(string, []agentoffice.Tool) (agentoffice.Access, error) {
+	return func(_ string, asked []agentoffice.Tool) (agentoffice.Access, error) {
+		out := agentoffice.Access{Role: "ops"}
+		for _, tool := range asked {
+			d := agentoffice.Decision{Tool: tool.Name, Allowed: slices.Contains(tools, tool.Name)}
+			if !d.Allowed {
+				d.Reason = "refused: role \"ops\" may not call " + tool.Name
+			}
+			out.Decisions = append(out.Decisions, d)
+		}
+		return out, nil
+	}
+}
+
+func TestRoleSessionIsHeldToAgentOfficesAnswer(t *testing.T) {
+	office := &fakeOffice{access: opens("session_list")}
+	app, _ := rolesApp(t, office)
+	inside := inSession("s-role", app)
+	if got := listedTools(t, inside); !slices.Equal(got, []string{"role_get", "session_list"}) {
+		t.Errorf("lists %v", got)
+	}
+	if text := refusal(t, inside, "session_list", nil); text != "" {
+		t.Errorf("session_list: %q", text)
+	}
+	if text := refusal(t, inside, "session_delete", map[string]any{"id": "s-1"}); !strings.Contains(text, "may not call session_delete") {
+		t.Errorf("session_delete: %q", text)
+	}
+	if last := office.asked[len(office.asked)-1]; len(last) != 1 || last[0].Name != "session_delete" || last[0].ReadOnly {
+		t.Errorf("asked about %v", last)
+	}
+
+	// The next answer counts at once.
+	office.access = opens("session_list", "session_delete")
+	if text := refusal(t, inside, "session_delete", map[string]any{"id": "s-1"}); text != "" {
+		t.Errorf("session_delete once opened: %q", text)
+	}
+	// An answer that leaves the tool out opens nothing.
+	office.access = func(string, []agentoffice.Tool) (agentoffice.Access, error) {
+		return agentoffice.Access{Role: "ops"}, nil
+	}
+	if text := refusal(t, inside, "session_list", nil); text == "" {
+		t.Error("an undecided tool was called")
+	}
+}
+
+func TestWithoutAnAnswerOnlyRoleSessionsStop(t *testing.T) {
+	down := func(string, []agentoffice.Tool) (agentoffice.Access, error) {
+		return agentoffice.Access{}, errors.New("agent-office did not answer")
+	}
+	none := func(string, []agentoffice.Tool) (agentoffice.Access, error) { return agentoffice.Access{}, nil }
+	for _, tc := range []struct {
+		session string
+		access  func(string, []agentoffice.Tool) (agentoffice.Access, error)
+		refused bool
+		asks    int
+	}{
+		{"s-role", down, true, 2},
+		{"s-role", none, true, 2},
+		{"s-unknown", down, true, 2},
+		{"s-unknown", none, false, 1},
+		{"s-plain", down, false, 0},
+		{"s-foreign", down, false, 2},
+		{"s-foreign", none, false, 1},
+		{"s-foreign", opens(), true, 2},
+	} {
+		office := &fakeOffice{access: tc.access}
+		app, _ := rolesApp(t, office)
+		inside := inSession(tc.session, app)
+		for range 2 {
+			if text := refusal(t, inside, "session_list", nil); (text != "") != tc.refused {
+				t.Errorf("%s: %q", tc.session, text)
+			}
+		}
+		if len(office.asked) != tc.asks {
+			t.Errorf("%s: agent-office was asked %d times, want %d", tc.session, len(office.asked), tc.asks)
+		}
+		want := 30
+		if got := len(listedTools(t, inside)); tc.refused && got != 1 || !tc.refused && got < want {
+			t.Errorf("%s lists %d tools", tc.session, got)
+		}
+	}
+	office := &fakeOffice{access: down}
+	app, _ := rolesApp(t, office)
+	if got := len(listedTools(t, as(tenancy.JWT("me"), "", app))); got < 30 || len(office.asked) != 0 {
+		t.Errorf("the owner lists %d tools, agent-office asked %d times", got, len(office.asked))
 	}
 }

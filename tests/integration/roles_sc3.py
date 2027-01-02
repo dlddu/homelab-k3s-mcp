@@ -13,7 +13,7 @@ import asyncio
 
 from _db import error_text, structured
 from _helpers import base_url, open_session, wait_for_healthz
-from _roles import create_role, in_session, primary_admin, role_for, write_version
+from _roles import create_role, in_session, office_page, role_for, write_version
 from _session_platform import CREATE_TIMEOUT, control_plane, delete_and_reclaim
 from _tenancy import KEY_A, auth, variant_urls
 
@@ -33,7 +33,7 @@ async def run() -> None:
     url = base_url()
     wait_for_healthz(url)
     role = role_for("pinned")
-    with primary_admin() as admin, control_plane() as cp_url, variant_urls() as (variant, _):
+    with office_page() as admin, control_plane() as cp_url, variant_urls() as (variant, _):
         create_role(admin, role, "시작할 때의 지침")
         started = None
         try:

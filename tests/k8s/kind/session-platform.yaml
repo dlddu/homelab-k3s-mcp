@@ -152,9 +152,9 @@ spec:
               value: ghcr.io/dlddu/session-platform-data-plane:aaa9e9f131ef0b81130124a54af9d84274046759
             # 운영(flux-cd-apps apps/session-platform/tenants.yaml)과 같은 테넌트 — 서버는
             # projected 토큰(k8s/deployment.yaml session-platform-token)을 보내므로, 이 판의
-            # 제어면은 그 계정을 테넌트로 알아야 한다.
+            # 제어면은 그 계정을 테넌트로 알아야 한다. agent-office 는 같은 테넌트로 역할 세션을 만든다.
             - name: SESSION_PLATFORM_TENANTS
-              value: '{"tenants":[{"name":"homelab-k3s-mcp","serviceAccounts":["homelab-k3s-mcp/homelab-k3s-mcp"],"workloadTypes":["*"]}]}'
+              value: '{"tenants":[{"name":"homelab-k3s-mcp","serviceAccounts":["homelab-k3s-mcp/homelab-k3s-mcp","agent-office/agent-office"],"workloadTypes":["*"]}]}'
           readinessProbe:
             httpGet:
               path: /api/v1/healthz

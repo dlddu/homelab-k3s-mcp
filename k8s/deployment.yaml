@@ -103,6 +103,13 @@ spec:
             # SA_ALLOW 에 `homelab-k3s-mcp/homelab-k3s-mcp` 가 없으면 발급이 403 으로 거부된다.
             - name: DROP_URL
               value: http://drop-external.drop.svc.cluster.local
+            # 역할 도구와 역할 세션의 권한(prd-roles)이 묻는 상대. 잠들어 있으면 첫 호출이 깨운다. 그쪽
+            # API_CALLERS 에 `homelab-k3s-mcp/homelab-k3s-mcp` 가 없으면 401 이고, 그때 역할 세션은 role_get
+            # 말고 아무것도 부르지 못한다. 이 값을 지우면 역할 세션에 제한이 없어진다.
+            - name: AGENT_OFFICE_URL
+              value: http://agent-office-external.agent-office.svc.cluster.local
+            - name: AGENT_OFFICE_TOKEN_FILE
+              value: /var/run/secrets/agent-office/token
           envFrom:
             - configMapRef:
                 name: homelab-k3s-mcp-oauth
@@ -145,6 +152,9 @@ spec:
               readOnly: true
             - name: drop-token
               mountPath: /var/run/secrets/drop
+              readOnly: true
+            - name: agent-office-token
+              mountPath: /var/run/secrets/agent-office
               readOnly: true
             - name: session-platform-token
               mountPath: /var/run/secrets/session-platform
@@ -200,6 +210,14 @@ spec:
             sources:
               - serviceAccountToken:
                   audience: drop
+                  expirationSeconds: 3600
+                  path: token
+        # audience 는 agent-office 의 API_AUDIENCE(기본 agent-office)와 같아야 한다.
+        - name: agent-office-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: agent-office
                   expirationSeconds: 3600
                   path: token
         # audience 는 session-platform 의 TENANT_TOKEN_AUDIENCE(기본 session-platform)와 같아야 한다.
