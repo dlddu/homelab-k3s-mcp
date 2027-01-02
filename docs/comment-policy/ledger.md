@@ -126,6 +126,7 @@
 | 2027-01-01 | `internal/mcp/role_permissions.go` | 17 | `bd22ba90f4f5` | — | **재측정 2027-01-02**(역할을 agent-office 로 옮김): 13→17줄. 판정하지 않았다 — 판정 칸 `—`. 등록 — 2027-01-01 신규 파일(역할 권한 — prd-roles AC6). 필요성 기준 판정 대기. |
 | 2027-01-02 | `internal/agentoffice/agentoffice.go` | 32 | `2bc29f87b89f` | — | 등록 — 2027-01-02 신규 파일(역할을 agent-office 로 옮김). 필요성 기준 판정 대기. |
 | 2027-01-02 | `tests/k8s/kind/agent-office.yaml` | 4 | `43080d862f2d` | — | 등록 — 2027-01-02 신규 파일(역할을 agent-office 로 옮김). 필요성 기준 판정 대기. |
+| 2027-01-02 | `tests/integration/roles_sc1.py` | 1 | `1108660aa1e5` | — | 등록 — 2027-01-02 신규 파일(역할을 agent-office 로 옮김). 필요성 기준 판정 대기. |
 
 
 ## docstring 판정 이력

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import time
 
 from _db import error_text, structured
 from _helpers import base_url, open_session, wait_for_healthz
@@ -43,7 +44,11 @@ async def test_roles_ac1_only_role_sessions_stop(url: str, role_session: str, pl
         assert await ping(url, plain_session) == ""
     finally:
         scale_office(1)
-    assert await ping(url, role_session) == ""
+    # 파드가 Ready 가 된 뒤에도 Service 가 새 파드로 잇기까지 잠깐 걸린다.
+    deadline = time.monotonic() + 60
+    while last := await ping(url, role_session):
+        assert time.monotonic() < deadline, last
+        await asyncio.sleep(1)
 
 
 async def run() -> None:
