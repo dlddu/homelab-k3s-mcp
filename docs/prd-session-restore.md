@@ -31,7 +31,7 @@
 - 승인 게이트: 대상 밖이다. 제어면 API 호출이지 쿠버네티스 권한을 행사하지 않으므로
   `prd-approval-gate`의 정의 범위 밖이다(`session_archive`·`session_recover`와 같은 자리).
 - 범위: 테넌트 토큰을 싣는 서버(`prd-session-create` AC5)는 제어면에서 그 테넌트로 보이므로 자기
-  테넌트 소속 세션만 되살릴 수 있다. 지워진 세션은 `session_recover`의 몫이다.
+  테넌트 소속 세션만 되살릴 수 있다. 파드를 잃어 기록이 정리된 세션은 `session_recover`의 몫이다.
 
 > **구현 상태(2026-11-13)**: `internal/sessionplatform`의 `RestoreSession`과 `internal/mcp`의
 > `session_restore` 등록·디스패치가 이 PRD와 같은 변경에서 착지했다. 같은 변경이 `session_read`·

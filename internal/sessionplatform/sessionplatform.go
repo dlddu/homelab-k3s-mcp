@@ -450,7 +450,7 @@ func restoreRequest(ctx context.Context, endpoint string, opts RestoreOptions) (
 	return req, nil
 }
 
-// RecoverSession brings a deleted session back from its last snapshot
+// RecoverSession brings a session whose record was lost back from its last snapshot
 // (session-platform AC-B4). It provisions a pod like a create, so it gets the
 // create client's timeout.
 func (c *Client) RecoverSession(ctx context.Context, id string, opts RestoreOptions) (*Session, error) {
